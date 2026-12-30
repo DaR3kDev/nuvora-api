@@ -9,19 +9,33 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+axum = { version = "0.8", default-features = false, features = ["matched-path"] }
 base64 = "0.23"
 getrandom = { version = "0.4", features = ["wasm_js"] }
 hmac = "0.13"
 percent-encoding = "2"
 scrypt = { version = "0.12", default-features = false }
+# Only what writes the queries: how they reach Turso is in `infrastructure/database`.
+sea-orm = { version = "2.0", default-features = false, features = ["macros"] }
+send_wrapper = { version = "0.6", features = ["futures"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Without its order, the documentation would show the fields and the routes by alphabet.
+utoipa = { version = "6", features = ["preserve_order", "preserve_path_order"] }
 sha2 = "0.11"
+thiserror = "2"
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.7", default-features = false, features = ["cors"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 unicode-normalization = "0.1"
+# Only the limits. Which message each one gives, and which goes first, is decided here.
+validator = { version = "0.21", features = ["derive"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-util = { version = "0.3", default-features = false }
-worker = "0.10"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json"] }
+worker = { version = "0.10", features = ["axum", "http"] }
 
 # Only for the computer: the tests and the local database.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

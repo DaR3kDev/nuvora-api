@@ -1,36 +1,82 @@
 //! A database of this computer that is asked like Turso, to try the server without the real one:
 //! `cargo run --example local_db -- file.sqlite 8126`
 
+use std::time::{Duration, Instant};
 use std::{collections::HashMap, env, sync::Mutex, thread};
 
 use rusqlite::{Connection, types::Value as Sql};
 use serde_json::{Value, json};
 use tiny_http::{Response, Server};
 
-/// The open transactions, each with its own connection, by the text that finds them again.
-type Streams = Mutex<HashMap<String, Connection>>;
+/// The open transactions, each with its own connection and when it was last used, by the text that
+/// finds them again.
+type Streams = Mutex<HashMap<String, (Connection, Instant)>>;
+
+/// Like Turso, which undoes the ones that nobody ends. Otherwise nobody else could write again.
+const FORGOTTEN: Duration = Duration::from_secs(5);
+
+const MIGRATIONS: [&str; 2] = [
+    include_str!("../migrations/0001_initial_schema.sql"),
+    include_str!("../migrations/0002_without_email.sql"),
+];
+
+/// Runs the migrations that the file does not have yet. It remembers how many in `user_version`.
+fn update_tables(file: &str) {
+    let db = Connection::open(file).expect("the file can be opened");
+    let ask = |sql| -> i64 {
+        db.query_row(sql, [], |row| row.get(0))
+            .expect("it is a database")
+    };
+    let mut done = ask("PRAGMA user_version") as usize;
+    // From before it was remembered, when there was only one.
+    if done == 0 && ask("SELECT count(*) FROM sqlite_master") > 0 {
+        done = 1;
+    }
+    for (place, migration) in MIGRATIONS.iter().enumerate().skip(done) {
+        db.execute_batch(migration).expect("the tables are updated");
+        db.execute_batch(&format!("PRAGMA user_version = {}", place + 1))
+            .expect("it is remembered");
+    }
+}
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let [file, port] = args.as_slice() else {
         panic!("local_db <file> <port>")
     };
+    update_tables(file);
     // Only this computer can ask.
     let server = Server::http(format!("127.0.0.1:{port}")).expect("the port is free");
     println!("http://127.0.0.1:{port}");
     let streams = Streams::default();
-    // One transaction waits for another without stopping the rest.
     thread::scope(|scope| {
-        for name in 0..4 {
-            let (server, streams) = (&server, &streams);
+        let streams = &streams;
+        scope.spawn(move || {
+            loop {
+                thread::sleep(Duration::from_millis(500));
+                let mut streams = streams.lock().unwrap();
+                streams.retain(|_, (_, used)| used.elapsed() < FORGOTTEN);
+            }
+        });
+        // Each one in its own thread: many can be waiting for the one that writes, which still has
+        // to be heard to end.
+        for (count, mut request) in server.incoming_requests().enumerate() {
+            // Browsers always say from which page they ask, and the server never does. Otherwise any
+            // page that is open in this computer could read and change it.
+            if request
+                .headers()
+                .iter()
+                .any(|one| one.field.equiv("Origin"))
+            {
+                let _ = request.respond(Response::from_string("").with_status_code(403));
+                continue;
+            }
             scope.spawn(move || {
-                for (count, mut request) in server.incoming_requests().enumerate() {
-                    let mut text = String::new();
-                    let _ = request.as_reader().read_to_string(&mut text);
-                    let asked = serde_json::from_str(&text).unwrap_or_default();
-                    let answer = answer(file, streams, &asked, format!("{name}-{count}"));
-                    let _ = request.respond(Response::from_string(answer.to_string()));
-                }
+                let mut text = String::new();
+                let _ = request.as_reader().read_to_string(&mut text);
+                let asked = serde_json::from_str(&text).unwrap_or_default();
+                let answer = answer(file, streams, &asked, count.to_string());
+                let _ = request.respond(Response::from_string(answer.to_string()));
             });
         }
     });
@@ -39,7 +85,7 @@ fn main() {
 fn answer(file: &str, streams: &Streams, asked: &Value, next: String) -> Value {
     let db = match asked["baton"].as_str() {
         Some(baton) => match streams.lock().unwrap().remove(baton) {
-            Some(db) => db,
+            Some((db, _)) => db,
             None => {
                 return json!({ "results": [{ "type": "error", "error": { "message": "The stream has expired" } }] });
             }
@@ -64,7 +110,8 @@ fn answer(file: &str, streams: &Streams, asked: &Value, next: String) -> Value {
     }
     // Closing the connection undoes what was not saved.
     let baton = is_open.then(|| {
-        streams.lock().unwrap().insert(next.clone(), db);
+        let mut streams = streams.lock().unwrap();
+        streams.insert(next.clone(), (db, Instant::now()));
         next
     });
     json!({ "baton": baton, "base_url": null, "results": results })
