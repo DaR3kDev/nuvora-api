@@ -1,1 +1,8 @@
 /target
+/build
+/node_modules
+.wrangler/
+# the keys of the database
+.dev.vars*
+.env*
+*.sqlite*
