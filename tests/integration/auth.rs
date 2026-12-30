@@ -32,7 +32,7 @@ fn signs_up_and_out() {
 }
 
 #[test]
-fn signing_in_forgets_the_sessions_that_ended() {
+fn signing_in_forgets_the_sessions_that_ended_of_everybody() {
     let server = Server::new();
     server.sign_up("ana");
     server.sign_up("luis");
@@ -40,25 +40,39 @@ fn signing_in_forgets_the_sessions_that_ended() {
     let open = cookie(&server.sign_in("ana", PASSWORD));
     server.now.set(START + 8 * DAY);
     server.sign_in("ana", PASSWORD);
-    // The one of the first day ended. The other one goes on, and nobody touches the ones of luis.
+    // The ones of the first day ended, also the one of luis, who did not come back.
     let of = |name: &str| {
         server.count(&format!(
             "SELECT count(*) FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id
              WHERE u.username = '{name}'"
         ))
     };
-    assert_eq!((of("ana"), of("luis")), (2, 1));
+    assert_eq!((of("ana"), of("luis")), (2, 0));
     assert_eq!(server.session(&open).0["user"]["username"], "ana");
 }
 
 #[test]
-fn only_the_first_one_keeps_the_records_without_owner() {
+fn nobody_receives_the_records_without_owner() {
     let server = Server::new();
-    server.db.0.borrow().execute_batch("INSERT INTO categories (id, name, type, icon) VALUES ('old', 'Vieja', 'expense', 'other')").unwrap();
+    let old =
+        "INSERT INTO categories (id, name, type, icon) VALUES ('old', 'Vieja', 'expense', 'other');
+        INSERT INTO accounts (id, name, type) VALUES ('old', 'Vieja', 'cash');
+        INSERT INTO transactions (id, account_id, type, amount, category_id, date)
+            VALUES ('old', 'old', 'expense', 1000, 'old', '2026-01-01')";
+    server.db.0.borrow().execute_batch(old).unwrap();
     server.sign_up("ana");
     server.sign_up("luis");
-    assert_eq!(server.count("SELECT count(*) FROM categories c JOIN auth_users u ON u.id = c.user_id WHERE u.username = 'ana'"), 1);
-    assert_eq!(server.count("SELECT count(*) FROM categories c JOIN auth_users u ON u.id = c.user_id WHERE u.username = 'luis'"), 9);
+    for table in ["categories", "accounts", "transactions"] {
+        let left = format!("SELECT count(*) FROM {table} WHERE user_id IS NULL");
+        assert_eq!(server.count(&left), 1, "{table}");
+    }
+    // Each one starts with the same categories.
+    for name in ["ana", "luis"] {
+        let own = format!(
+            "SELECT count(*) FROM categories c JOIN auth_users u ON u.id = c.user_id WHERE u.username = '{name}'"
+        );
+        assert_eq!(server.count(&own), 9, "{name}");
+    }
 }
 
 #[test]

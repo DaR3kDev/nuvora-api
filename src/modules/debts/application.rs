@@ -22,26 +22,33 @@ fn found(rows: &[Row]) -> Done<Owed> {
 }
 
 pub async fn list<D: Database>(records: &Records<'_, D>) -> Done<Value> {
-    let answers = records.run(store::select_all(&records.who)).await?;
+    let (who, cipher) = (&records.who, records.cipher);
+    let mut answers = records.run(store::select_all(who)).await?;
+    let plain = store::seal_plain(who, &answers[0], cipher)?;
+    if !plain.is_empty() {
+        records.run(plain).await?;
+    }
+    cipher.open_rows(&mut answers[0], &store::SEALED)?;
     Ok(store::read_all(&answers[0], &answers[1])?)
 }
 
 pub async fn create<D: Database>(records: &Records<'_, D>, id: &str, debt: &Debt) -> Done<()> {
-    let account = debt.account_id.as_ref();
+    let (account, cipher) = (debt.account_id.as_ref(), records.cipher);
     records
         .change(async |change| {
             let who = change.who;
-            let answers = change
+            let mut answers = change
                 .read(vec![
                     store::select_saved(who, id),
                     select_account(who, account),
                 ])
                 .await?;
+            cipher.open_rows(&mut answers[0], &store::SAVED_SEALED)?;
             if is_repeated(&answers[0], &store::SAVED, debt, DebtError::NotFound)? {
                 return Ok(());
             }
             check_account(&answers[1], account, None)?;
-            change.write(store::insert(who, id, debt));
+            change.write(store::insert(who, id, debt, cipher)?);
             Ok(())
         })
         .await
@@ -61,7 +68,7 @@ pub async fn update<D: Database>(records: &Records<'_, D>, id: &str, debt: &Debt
             let current = found(&answers[0])?;
             check_account(&answers[1], account, current.account_id.as_deref())?;
             check_paid(debt.amount, current.paid)?;
-            change.write(store::update(who, id, debt));
+            change.write(store::update(who, id, debt, records.cipher)?);
             Ok(())
         })
         .await

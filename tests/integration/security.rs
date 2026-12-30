@@ -198,6 +198,9 @@ fn what_a_device_says_that_it_is_does_not_fill_the_database() {
     *server.agent.borrow_mut() = "x".repeat(9000);
     let answer = server.sign_up("ana");
     assert_eq!(answer.status, 200, "{}", answer.body);
+    let agent = server.session(&cookie(&answer)).0["session"]["userAgent"].clone();
+    assert_eq!(agent.as_str().unwrap().len(), 512);
+    // Encrypted it is a little longer.
     let longest = "SELECT max(length(user_agent)) FROM auth_sessions";
-    assert_eq!(server.count(longest), 512);
+    assert!(server.count(longest) < 800);
 }

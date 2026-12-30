@@ -13,6 +13,8 @@ use crate::infrastructure::database::query::{
 };
 use crate::infrastructure::database::transaction::{Who, mine, owner};
 use crate::infrastructure::database::{Error, Row, Statement};
+use crate::infrastructure::security::cipher::{Cipher, Field, is_sealed};
+use crate::modules::Done;
 use crate::modules::accounts::balances::{account_balance, account_reserved, pocket_balance};
 use crate::shared::utils::bogota_day;
 
@@ -30,6 +32,52 @@ pub const NAMES: [&str; 12] = [
     "incomePercent",
     "balance",
 ];
+
+/// The place of what is encrypted in `NAMES`, `SAVED`, `MOVEMENT_NAMES` and `SAVED_MOVEMENT`.
+pub const SEALED: [(usize, Field); 1] = [(2, Field::PocketDescription)];
+pub const SAVED_SEALED: [(usize, Field); 1] = [(1, Field::PocketDescription)];
+pub const MOVEMENT_SEALED: [(usize, Field); 1] = [(8, Field::PocketNote)];
+pub const SAVED_MOVEMENT_SEALED: [(usize, Field); 1] = [(4, Field::PocketNote)];
+
+/// How many old ones are encrypted at once. The rest wait for the next time.
+const MAX_SEALED: usize = 100;
+
+/// The id and the text of the rows from before they were encrypted.
+fn plain(rows: &[Row], place: usize) -> Result<Vec<(&str, &str)>, Error> {
+    let texts = rows.iter().map(|row| Ok((row.text(0)?, row.text(place)?)));
+    let mut plain = texts.collect::<Result<Vec<_>, Error>>()?;
+    plain.retain(|(_, text)| !text.is_empty() && !is_sealed(text));
+    plain.truncate(MAX_SEALED);
+    Ok(plain)
+}
+
+/// Encrypts the ones of `select_all` that were not, unless somebody changed them.
+pub fn seal_descriptions(who: &Who, rows: &[Row], cipher: &Cipher) -> Done<Vec<Statement>> {
+    let mut statements = vec![];
+    for (id, text) in plain(rows, SEALED[0].0)? {
+        let sealed = cipher.seal(Field::PocketDescription, text)?;
+        statements.push(ask(Entity::update_many()
+            .col_expr(Column::Description, sealed.into())
+            .filter(Column::Id.eq(id))
+            .filter(Column::Description.eq(text))
+            .filter(mine(who, Column::UserId))));
+    }
+    Ok(statements)
+}
+
+/// The same with the ones of `select_movements`.
+pub fn seal_notes(who: &Who, rows: &[Row], cipher: &Cipher) -> Done<Vec<Statement>> {
+    let mut statements = vec![];
+    for (id, text) in plain(rows, MOVEMENT_SEALED[0].0)? {
+        let sealed = cipher.seal(Field::PocketNote, text)?;
+        statements.push(ask(pocket_movements::Entity::update_many()
+            .col_expr(Moved::Note, sealed.into())
+            .filter(Moved::Id.eq(id))
+            .filter(Moved::Note.eq(text))
+            .filter(mine(who, Moved::UserId))));
+    }
+    Ok(statements)
+}
 
 fn select(who: &Who) -> Select<Entity> {
     let columns = [
@@ -143,21 +191,22 @@ fn auto_since(who: &Who, pocket: &Pocket) -> Option<String> {
 }
 
 /// Everything of it that can change, except since when it is automatic.
-fn written(pocket: &Pocket) -> [(Column, Expr); 7] {
-    [
+fn written(pocket: &Pocket, cipher: &Cipher) -> Done<[(Column, Expr); 7]> {
+    let description = cipher.seal(Field::PocketDescription, &pocket.description)?;
+    Ok([
         (Column::Name, (&pocket.name).into()),
-        (Column::Description, (&pocket.description).into()),
+        (Column::Description, description.into()),
         (Column::GoalAmount, pocket.goal_amount.into()),
         (Column::Deadline, pocket.deadline.clone().into()),
         (Column::AutoAmount, pocket.auto_amount.into()),
         (Column::AutoDay, pocket.auto_day.into()),
         (Column::IncomePercent, pocket.income_percent.into()),
-    ]
+    ])
 }
 
-pub fn insert(who: &Who, id: &str, pocket: &Pocket) -> Statement {
-    let [name, description, goal, deadline, amount, day, percent] = written(pocket);
-    build(&insert_row([
+pub fn insert(who: &Who, id: &str, pocket: &Pocket, cipher: &Cipher) -> Done<Statement> {
+    let [name, description, goal, deadline, amount, day, percent] = written(pocket, cipher)?;
+    Ok(build(&insert_row([
         (Column::Id, id.into()),
         (Column::UserId, owner(who)),
         (Column::AccountId, (&pocket.account_id).into()),
@@ -169,11 +218,11 @@ pub fn insert(who: &Who, id: &str, pocket: &Pocket) -> Statement {
         day,
         percent,
         (Column::AutoSince, auto_since(who, pocket).into()),
-    ]))
+    ])))
 }
 
 /// With another amount or day, the contributions start again from today.
-pub fn update(who: &Who, id: &str, pocket: &Pocket) -> Statement {
+pub fn update(who: &Who, id: &str, pocket: &Pocket, cipher: &Cipher) -> Done<Statement> {
     let is_the_same = Column::AutoAmount
         .into_expr()
         .is(pocket.auto_amount)
@@ -183,14 +232,14 @@ pub fn update(who: &Who, id: &str, pocket: &Pocket) -> Statement {
         Column::AutoSince.into_expr(),
         auto_since(who, pocket),
     );
-    build(
+    Ok(build(
         Entity::update_many()
             .col_expr(Column::AutoSince, since)
             .filter(Column::Id.eq(id))
             .filter(mine(who, Column::UserId))
             .into_query()
-            .values(written(pocket)),
-    )
+            .values(written(pocket, cipher)?),
+    ))
 }
 
 /// The account of a pocket, as `open::check` wants it.
@@ -343,8 +392,14 @@ pub fn read_funds(rows: &[Row]) -> Result<Option<Funds>, Error> {
     }))
 }
 
-pub fn insert_movement(who: &Who, id: &str, movement: &Movement) -> Statement {
-    build(&insert_row([
+pub fn insert_movement(
+    who: &Who,
+    id: &str,
+    movement: &Movement,
+    cipher: &Cipher,
+) -> Done<Statement> {
+    let note = cipher.seal(Field::PocketNote, &movement.note)?;
+    Ok(build(&insert_row([
         (Moved::Id, id.into()),
         (Moved::UserId, owner(who)),
         (Moved::Type, movement.r#type.into()),
@@ -352,7 +407,7 @@ pub fn insert_movement(who: &Who, id: &str, movement: &Movement) -> Statement {
         (Moved::Amount, movement.amount.into()),
         (Moved::FromPocketId, movement.from_pocket_id.clone().into()),
         (Moved::ToPocketId, movement.to_pocket_id.clone().into()),
-        (Moved::Note, (&movement.note).into()),
+        (Moved::Note, note.into()),
         (Moved::Date, bogota_day(who.now, 0).into()),
-    ]))
+    ])))
 }
