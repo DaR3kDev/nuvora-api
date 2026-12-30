@@ -1,51 +1,102 @@
-# nuvora-api
+<h1 align="center">
+  <img src="https://raw.githubusercontent.com/DaR3kDev/nuvora/main/assets/images/icon.png" width="144" alt=""><br>
+  Nuvora API
+</h1>
 
-El servidor de [Nuvora](https://github.com/DaR3kDev/nuvora) en Rust, para Cloudflare Workers y Turso.
-Tiene todas las rutas del servidor de la versión 2, pero todavía no está publicado. Usa las mismas
-tablas, sin el correo. Al quitarlo, la versión 2 deja de funcionar: el orden para cambiarse está en
-[migrations/README.md](migrations/README.md).
+<p align="center"><strong>El servidor de <a href="https://github.com/DaR3kDev/nuvora">Nuvora</a>: guarda las cuentas, los movimientos y los ahorros de cada persona.</strong></p>
 
-Está dividido por funcionalidad, y cada módulo tiene las mismas cuatro capas. Lo explica
-[docs/architecture.md](docs/architecture.md).
+<p align="center">
+  <a href="#qué-hace">Qué hace</a> ·
+  <a href="#seguridad">Seguridad</a> ·
+  <a href="#usarla-en-tu-computador">Usarla en tu computador</a> ·
+  <a href="#desarrollo">Desarrollo</a> ·
+  <a href="#publicar">Publicar</a> ·
+  <a href="docs/architecture.md">Arquitectura</a>
+</p>
 
-## Documentación de la API
+Es para la app de Android y la versión web, y por ahora está en pruebas. Está hecha en Rust con [Axum](https://docs.rs/axum), corre en
+[Cloudflare Workers](https://workers.cloudflare.com) y guarda los datos en [Turso](https://turso.tech).
 
-Está en `/api/docs`, con [Scalar](https://scalar.com), y se puede probar ahí mismo. La genera
-[Utoipa](https://docs.rs/utoipa) desde el código: cada ruta tiene su `#[utoipa::path]` en el
-`presentation.rs` de su módulo, y los datos que viajan están en su `schemas.rs`. Una ruta nueva también
-va en la lista de `src/documentation/openapi.rs`. Si algo no coincide con lo que responde el servidor,
-`cargo test` falla.
+> [!WARNING]
+> Usa las mismas tablas que la versión 2, pero sin el correo. Al quitarlo, la versión 2 deja de funcionar: sigue el
+> orden de [migrations/README.md](migrations/README.md).
 
-## La web
+## Qué hace
 
-Un navegador solo deja escribir desde la misma dirección del servidor. Si la web queda en otra, va en
-`WEB_ORIGINS`, en `wrangler.toml`. Las dos tienen que ser del mismo dominio, como `app.nuvora.co` y
-`api.nuvora.co`: con dominios distintos el navegador no manda la sesión. La app no necesita nada.
+| Parte                          | Qué guarda o calcula                                                             |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| **Usuarios**                   | Registro, sesiones, dispositivos y código para recuperar la cuenta. Sin correo.   |
+| **Cuentas y tarjetas**         | El saldo de cada una y, en las tarjetas, cuánto pagar y cuándo.                   |
+| **Movimientos**                | Ingresos, gastos y transferencias, con búsqueda e importación desde un archivo.   |
+| **Movimientos que se repiten** | Al abrir la app, anota los que ya tenían fecha.                                  |
+| **Cajitas**                    | Ahorros con meta, aporte de cada mes o un porcentaje de cada ingreso.             |
+| **Deudas y préstamos**         | Lo que se debe y lo que deben, con cada abono.                                    |
+| **Presupuestos y salario**     | El tope de cada categoría y el reparto del salario.                               |
+| **Reportes**                   | Resumen del mes, comparación de meses, racha de días y descarga para Excel.       |
 
-## Probar
+Todas las rutas están en `/api/docs`, con [Scalar](https://scalar.com), y se pueden probar ahí mismo.
 
-```bash
-cargo test
+## Seguridad
+
+- Cada persona solo ve lo suyo. Lo de otra responde como si no existiera.
+- Las contraseñas nuevas se guardan con Argon2id, y las más usadas, como `12345678`, no se aceptan.
+- Hay un límite de intentos para adivinar una contraseña y otro de 300 peticiones por minuto.
+- La sesión va en una cookie firmada que ninguna página puede leer, y se puede cerrar desde otro dispositivo.
+- Los registros no guardan contraseñas, direcciones completas ni lo que alguien busca.
+
+## Usarla en tu computador
+
+Necesitas [Rust](https://rustup.rs) y [Node.js](https://nodejs.org). La primera vez:
+
+```sh
+git clone https://github.com/DaR3kDev/nuvora-api.git
+cd nuvora-api
+rustup target add wasm32-unknown-unknown
+cargo install worker-build
 ```
 
-Para usarlo en este computador hacen falta Node, `cargo install worker-build` y el soporte de
-WebAssembly (`rustup target add wasm32-unknown-unknown`).
+En una terminal, la base de datos. Crea `prueba.sqlite` con todas las tablas:
 
-En una terminal, la base de datos. La primera vez crea `prueba.sqlite` con todas las tablas:
-
-```bash
+```sh
 cargo run --example local_db -- prueba.sqlite 8126
 ```
 
-Y en otra terminal, el servidor, que queda en `http://127.0.0.1:8787`:
+En otra, el servidor:
 
-```bash
+```sh
 npx wrangler dev --env-file .env.example
 ```
 
-Sin `--env-file` usa las claves de `.dev.vars`, que no se sube a GitHub. No pongas ahí las de la base
-de datos real: lo que pruebes se guardaría en ella, y borrar una cuenta de prueba borraría una de
-verdad.
+Queda en <http://127.0.0.1:8787/api/docs>.
+
+> [!CAUTION]
+> Sin `--env-file` usa las claves de `.dev.vars`, que no se sube a GitHub. No pongas ahí las de la base de datos real:
+> lo que pruebes se guardaría en ella, y borrar una cuenta de prueba borraría una de verdad.
+
+## Desarrollo
+
+```sh
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo clippy --target wasm32-unknown-unknown -- -D warnings
+```
+
+GitHub corre lo mismo en cada pull request, con [revisar.yml](.github/workflows/revisar.yml). Ábrelos hacia
+`developer`: la revisión falla si otra rama va directo a `main`, salvo `hotfix/` y las de Dependabot.
+
+Las pruebas usan el servidor completo con las tablas reales, sin internet. También suman el dinero aparte después de
+operaciones al azar y hacen muchas peticiones al mismo tiempo.
+
+- [Arquitectura](docs/architecture.md): los módulos, las capas, las reglas del dinero y la configuración.
+- [Migraciones](migrations/README.md): cómo cambian las tablas.
+
+**Una ruta nueva** lleva su `#[utoipa::path]` en el `presentation.rs` de su módulo y va en la lista de
+`src/documentation/openapi.rs`. De ahí sale la documentación, y `cargo test` falla si no coincide con lo que responde
+el servidor.
+
+**La web en otra dirección** va en `WEB_ORIGINS`, en `wrangler.toml`. Las dos tienen que ser del mismo dominio, como
+`app.nuvora.co` y `api.nuvora.co`: con dominios distintos, el navegador no manda la sesión. La app no necesita nada.
 
 ## Publicar
 
