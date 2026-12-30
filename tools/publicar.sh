@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# What Cloudflare runs after each push to main: it publishes the test server, never the real one.
-# The keys of the database are already in Cloudflare, so nothing here needs them.
+# What Cloudflare runs after each push to main: it publishes nuvora-api. Which database it uses
+# depends on the keys saved there in Cloudflare, so nothing here needs them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,4 +15,4 @@ fi
 
 # If a test fails, the server that is already there stays.
 cargo test --locked
-npx --yes wrangler@4 deploy --env prueba "$@"
+npx --yes wrangler@4 deploy --env="" "$@"

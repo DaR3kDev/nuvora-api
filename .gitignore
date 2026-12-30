@@ -5,4 +5,5 @@
 # the keys of the database
 .dev.vars*
 .env*
+!.env.example
 *.sqlite*
