@@ -8,3 +8,7 @@ command = "worker-build --release"
 
 [observability]
 enabled = true
+
+# To try it in Cloudflare with a database without real people: tools/prueba.mjs
+[env.prueba]
+name = "nuvora-api-prueba"
