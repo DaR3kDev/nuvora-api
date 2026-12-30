@@ -1,0 +1,3 @@
+# Checking a password takes half the time with this, and the free plan of Cloudflare gives very little.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]
