@@ -1,5 +1,5 @@
 //! Sessions. It reads and writes the same tables as the server of version 2, made with Better Auth,
-//! so both work at the same time with the same passwords.
+//! so the sessions and passwords from there still work here.
 
 pub mod application;
 pub mod domain;

@@ -18,7 +18,19 @@ src/
 └── documentation/     OpenAPI y la página de Scalar
 migrations/            el esquema
 tests/integration/     el servidor completo, con las tablas reales en memoria
+examples/local_db.rs   una base en este computador que responde como Turso
+tools/publicar.sh      lo que corre Cloudflare para publicar
+.github/               lo que se revisa en cada pull request
 ```
+
+## El camino de una petición
+
+1. `worker.rs` lee la configuración y le pasa la petición a Axum.
+2. `middleware.rs` cuenta las de cada sesión, o de cada dirección si no hay una, y rechaza las que
+   escriben desde otra página. Todo eso antes de leer el cuerpo o preguntarle a la base.
+3. `presentation` lee los datos y llama a `application`.
+4. `application` junta las consultas de `infrastructure` y las manda con `Records`, que revisa la sesión
+   en el mismo viaje.
 
 ## Las capas
 
@@ -29,10 +41,15 @@ tests/integration/     el servidor completo, con las tablas reales en memoria
 | `infrastructure` | Las consultas, con SeaORM, y cómo se leen sus filas | La web |
 | `presentation` | Lee la petición, escribe la respuesta y le pone estado a cada error | Cómo se escribe una consulta |
 
+Una capa que crece se parte sin cambiar de reglas: `auth/domain/` y `users/domain/` son carpetas, y lo
+que los aportes de las cajitas hacen solos está en `pockets/automatic/`. También hay archivos con un solo
+tema, como `accounts/balances.rs`, `accounts/card.rs`, `salary_plan/month.rs` y `transactions/search.rs`.
+
 Junto a ellas, `schemas.rs` describe el JSON de cada módulo para la documentación. No se ejecuta: la
 leen Utoipa y `tests/integration/docs.rs`, que la compara con lo que el servidor responde de verdad.
 
-`tests/integration/layers.rs` falla si una capa usa lo que no le toca.
+`tests/integration/layers.rs` falla si una capa usa lo que no le toca, o si un archivo que no está en su
+lista usa Cloudflare.
 
 No hay interfaces para cada repositorio: solo existe una base de datos, y las pruebas usan la misma
 con las tablas reales. Lo único que se cambia es `Database`, que es cómo se llega a ella.
@@ -58,8 +75,14 @@ Las metas de ahorro son parte de `pockets`. No hay notificaciones: la API nunca 
 - `tests/integration/balances.rs` hace operaciones al azar y suma todo aparte después de cada una.
   `tests/integration/together.rs` hace muchas al mismo tiempo sobre una base en un archivo.
 
-## Las contraseñas
+## Las contraseñas y las sesiones
 
+- Las nuevas se guardan con Argon2id (46 MB, 2 pasadas). Calcularlo tarda más de lo que Cloudflare le da
+  a una petición, así que lo hace un Durable Object aparte, que no guarda nada (`password_object.rs`).
+- Los intentos se cuentan en la base, porque cada copia del servidor tiene su propia memoria
+  (`auth/domain/attempts.rs`): 10 en 5 minutos por dirección, 20 en una hora por usuario y 10 registros
+  en una hora por dirección.
+- La sesión dura 7 días sin usarse. El código de recuperación sirve una vez, y solo se guarda su hash.
 - Revisar una tarda a propósito, y mientras tanto el dueño pudo cambiarla. Por eso, al entrar, la
   sesión solo se guarda si la contraseña sigue siendo la misma (`insert_confirmed`). Lo que la pide
   otra vez, como cambiarla o borrar la cuenta, pasa por `confirm` y se escribe con `finish`.
@@ -81,6 +104,20 @@ Las metas de ahorro son parte de `pockets`. No hay notificaciones: la API nunca 
 - Los textos se cuentan como en la app, donde un emoji vale 2. Validator solo cuenta 1.
 - No pasan por Validator: si falta un campo o es de otro tipo, las fechas, los identificadores y lo que
   depende de otro campo o de la base de datos. Ahí el mensaje dice algo que él no sabe.
+
+## La configuración
+
+La lee `config/settings.rs`. Si algo falta o está mal, el error dice cuál es, pero nunca su valor.
+
+| Nombre | Qué es | Dónde va |
+|---|---|---|
+| `TURSO_DATABASE_URL` | La dirección de la base: `libsql://` o `https://` | Secreto en Cloudflare |
+| `TURSO_AUTH_TOKEN` | La clave de la base. Solo puede faltar con una de este computador | Secreto en Cloudflare |
+| `AUTH_SECRET` | Firma las sesiones. Al menos 32 caracteres; al cambiarlo, todos tienen que volver a entrar | Secreto en Cloudflare |
+| `WEB_ORIGINS` | Las direcciones de la web, separadas por espacios. Puede quedar vacía | `wrangler.toml` |
+
+En este computador salen de `.env.example`. `wrangler.toml` también tiene el límite de peticiones y el
+Durable Object, y repite los dos en `env.prueba`: un cambio en uno va también en el otro.
 
 ## Lo que no se usa, y por qué
 
