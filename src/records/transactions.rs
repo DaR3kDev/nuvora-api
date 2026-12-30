@@ -21,51 +21,42 @@ const INSTALLMENTS: Whole = Whole {
     large: "Puedes elegir máximo 48 cuotas.",
 };
 
+/// What a movement and one that repeats have in common.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Transaction {
+pub struct What {
     /// The sign of the amount comes from it.
-    r#type: &'static str,
-    amount: i64,
-    category_id: String,
-    account_id: String,
-    date: String,
-    note: String,
-    /// Of a purchase with a credit card. Missing in what older versions of the app send.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    installments: Option<i64>,
+    pub r#type: &'static str,
+    pub amount: i64,
+    pub category_id: String,
+    pub account_id: String,
+    pub note: String,
 }
 
-impl Transaction {
-    fn read(fields: &Fields) -> Result<Self, Failure> {
-        Ok(Self {
-            r#type: fields.one_of(
-                "type",
-                &["income", "expense"],
-                "Elige si es un gasto o un ingreso.",
-            )?,
-            amount: fields.amount()?,
-            category_id: fields.chosen("categoryId", "Elige una categoría.")?,
-            account_id: fields.chosen("accountId", "Elige una cuenta.")?,
-            date: fields.date()?,
+impl What {
+    /// And its date.
+    pub fn read(fields: &Fields) -> Result<(Self, String), Failure> {
+        let r#type = fields.one_of(
+            "type",
+            &["income", "expense"],
+            "Elige si es un gasto o un ingreso.",
+        )?;
+        let amount = fields.amount("amount")?;
+        let category_id = fields.chosen("categoryId", "Elige una categoría.")?;
+        let account_id = fields.chosen("accountId", "Elige una cuenta.")?;
+        let date = fields.date()?;
+        let what = Self {
+            r#type,
+            amount,
+            category_id,
+            account_id,
             note: fields.note()?,
-            installments: match fields.maybe_whole("installments", &INSTALLMENTS)? {
-                Some(None) => return Err(Failure::said(400, INSTALLMENTS.not_whole)),
-                other => other.flatten(),
-            },
-        })
-    }
-
-    fn income<'a>(&'a self, id: &'a str) -> Income<'a> {
-        Income {
-            id,
-            account_id: &self.account_id,
-            amount: self.amount,
-        }
+        };
+        Ok((what, date))
     }
 
     /// The category must be the user's, and of the same type.
-    fn select_category(&self, who: &Who) -> Statement {
+    pub fn select_category(&self, who: &Who) -> Statement {
         mine!(
             who,
             [
@@ -77,7 +68,7 @@ impl Transaction {
         )
     }
 
-    fn check(&self, accounts: &[Row], category: &[Row], kept: &[&str]) -> Result<(), Failure> {
+    pub fn check(&self, accounts: &[Row], category: &[Row], kept: &[&str]) -> Result<(), Failure> {
         open_accounts::check(accounts, 1, kept)?;
         if category.is_empty() {
             return Err(Failure::said(
@@ -86,6 +77,38 @@ impl Transaction {
             ));
         }
         Ok(())
+    }
+
+    fn income(&self, id: &str) -> [Income; 1] {
+        [Income {
+            id: id.into(),
+            account_id: self.account_id.clone(),
+            amount: self.amount,
+        }]
+    }
+}
+
+#[derive(Serialize)]
+struct Transaction {
+    #[serde(flatten)]
+    what: What,
+    date: String,
+    /// Of a purchase with a credit card. Missing in what older versions of the app send.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installments: Option<i64>,
+}
+
+impl Transaction {
+    fn read(fields: &Fields) -> Result<Self, Failure> {
+        let (what, date) = What::read(fields)?;
+        Ok(Self {
+            what,
+            date,
+            installments: match fields.maybe_whole("installments", &INSTALLMENTS)? {
+                Some(None) => return Err(Failure::said(400, INSTALLMENTS.not_whole)),
+                other => other.flatten(),
+            },
+        })
     }
 }
 
@@ -219,21 +242,22 @@ pub async fn create<D: Database>(caller: &Caller<'_, D>) -> Answer {
     let fields = Fields::read(caller.request)?;
     let id = fields.new_id()?;
     let input = Transaction::read(&fields)?;
+    let what = &input.what;
     caller
         .change(async |change| {
             let who = change.who;
             let answers = change
                 .read(vec![
                     select_saved(who, &id),
-                    open_accounts::select(who, &input.account_id, None),
-                    input.select_category(who),
+                    open_accounts::select(who, Some(&what.account_id), None),
+                    what.select_category(who),
                 ])
                 .await?;
             if !answers[0].is_empty() {
                 // The same request already created it. The id of another user's is as if it did not exist.
                 return check_same(&theirs(&answers[0]).ok_or(NOT_FOUND)?, &input);
             }
-            input.check(&answers[1], &answers[2], &[])?;
+            what.check(&answers[1], &answers[2], &[])?;
             change.write(mine!(
                 who,
                 [
@@ -241,16 +265,16 @@ pub async fn create<D: Database>(caller: &Caller<'_, D>) -> Answer {
                      VALUES (?3, ", owner!(), ", ?4, ?5, ?6, ?7, ?8, ?9, coalesce(?10, 1))"
                 ],
                 &id,
-                input.r#type,
-                input.amount,
-                &input.account_id,
-                &input.category_id,
-                &input.note,
+                what.r#type,
+                what.amount,
+                &what.account_id,
+                &what.category_id,
+                &what.note,
                 &input.date,
                 input.installments
             ));
-            if input.r#type == "income" {
-                share_out(change, &input.income(&id)).await?;
+            if what.r#type == "income" {
+                share_out(change, &what.income(&id)).await?;
             }
             Ok(())
         })
@@ -260,19 +284,20 @@ pub async fn create<D: Database>(caller: &Caller<'_, D>) -> Answer {
 
 pub async fn update<D: Database>(caller: &Caller<'_, D>, id: &str) -> Answer {
     let input = Transaction::read(&Fields::read(caller.request)?)?;
+    let what = &input.what;
     caller
         .change(async |change| {
             let who = change.who;
             let answers = change
                 .read(vec![
                     select_saved(who, id),
-                    open_accounts::select(who, &input.account_id, None),
-                    input.select_category(who),
+                    open_accounts::select(who, Some(&what.account_id), None),
+                    what.select_category(who),
                 ])
                 .await?;
             let current = theirs(&answers[0]).ok_or(NOT_FOUND)?;
             let account_id = current["accountId"].as_str().unwrap_or_default();
-            input.check(&answers[1], &answers[2], &[account_id])?;
+            what.check(&answers[1], &answers[2], &[account_id])?;
             change.write(mine!(
                 who,
                 [
@@ -281,26 +306,26 @@ pub async fn update<D: Database>(caller: &Caller<'_, D>, id: &str) -> Answer {
                      WHERE id = ?3 AND user_id = ", owner!()
                 ],
                 id,
-                input.r#type,
-                input.amount,
-                &input.account_id,
-                &input.category_id,
-                &input.note,
+                what.r#type,
+                what.amount,
+                &what.account_id,
+                &what.category_id,
+                &what.note,
                 &input.date,
                 input.installments
             ));
             let was_expense = current["type"] == "expense";
-            let money_is_the_same = current["type"] == input.r#type
-                && current["amount"] == input.amount
-                && account_id == input.account_id;
+            let money_is_the_same = current["type"] == what.r#type
+                && current["amount"] == what.amount
+                && account_id == what.account_id;
             if money_is_the_same {
                 return Ok(());
             }
             // Incomes that were never shared out stay that way when they are corrected. An expense
             // was not an income until now, so it is shared out like a new one.
             let was_shared = take_back(change, id).await?;
-            if input.r#type == "income" && (was_shared || was_expense) {
-                share_out(change, &input.income(id)).await?;
+            if what.r#type == "income" && (was_shared || was_expense) {
+                share_out(change, &what.income(id)).await?;
             }
             Ok(())
         })

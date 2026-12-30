@@ -3,8 +3,12 @@
 pub mod accounts;
 mod balances;
 pub mod categories;
+mod contributions;
+pub mod debts;
 mod income;
 mod open_accounts;
+pub mod pockets;
+pub mod recurring;
 mod search;
 pub mod transactions;
 pub mod transfers;

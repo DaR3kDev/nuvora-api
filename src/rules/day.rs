@@ -32,6 +32,40 @@ impl Day {
         .then_some(Self { year, month, day })
     }
 
+    /// The day of a month, or its last one when it is shorter. `month` can go over the year.
+    pub fn in_month(year: i64, month: i64, day: i64) -> Self {
+        let all = year * 12 + month - 1;
+        let (year, month) = (all.div_euclid(12), all.rem_euclid(12) + 1);
+        Self {
+            year,
+            month,
+            day: day.min(last_day(year, month)),
+        }
+    }
+
+    /// Counted from the first of January of year 0.
+    pub fn number(self) -> i64 {
+        let before = self.year - 1;
+        let leaps = before / 4 - before / 100 + before / 400;
+        let months: i64 = (1..self.month)
+            .map(|month| last_day(self.year, month))
+            .sum();
+        self.year * 365 + leaps + months + self.day
+    }
+
+    /// Up to a month later.
+    pub fn plus(self, days: i64) -> Self {
+        let left = last_day(self.year, self.month) - self.day;
+        if days <= left {
+            Self {
+                day: self.day + days,
+                ..self
+            }
+        } else {
+            Self::in_month(self.year, self.month + 1, days - left)
+        }
+    }
+
     pub fn write(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }

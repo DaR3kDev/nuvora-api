@@ -26,7 +26,7 @@ struct Transfer {
 impl Transfer {
     fn read(fields: &Fields) -> Result<Self, Failure> {
         let transfer = Self {
-            amount: fields.amount()?,
+            amount: fields.amount("amount")?,
             from_account_id: fields.chosen("fromAccountId", "Elige de qué cuenta sale.")?,
             to_account_id: fields.chosen("toAccountId", "Elige a qué cuenta llega.")?,
             date: fields.date()?,
@@ -39,7 +39,7 @@ impl Transfer {
     }
 
     fn select_accounts(&self, who: &Who) -> Statement {
-        open_accounts::select(who, &self.from_account_id, Some(&self.to_account_id))
+        open_accounts::select(who, Some(&self.from_account_id), Some(&self.to_account_id))
     }
 }
 

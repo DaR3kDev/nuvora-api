@@ -58,7 +58,7 @@ struct Account {
 impl Account {
     fn read(fields: &Fields) -> Result<Self, Failure> {
         let mut account = Self {
-            name: fields.name("Escribe un nombre para la cuenta.", 40)?,
+            name: fields.name("name", "Escribe un nombre para la cuenta.", 40)?,
             r#type: fields.one_of("type", &TYPES, "Elige un tipo de cuenta.")?,
             initial_balance: fields.whole("initialBalance", &INITIAL_BALANCE)?,
             credit_limit: fields.maybe_whole("creditLimit", &CREDIT_LIMIT)?,

@@ -33,7 +33,7 @@ struct Category {
 
 impl Category {
     fn read(fields: &Fields) -> Result<Self, Failure> {
-        let name = fields.name("Escribe un nombre para la categoría.", 40)?;
+        let name = fields.name("name", "Escribe un nombre para la categoría.", 40)?;
         let r#type = fields.one_of(
             "type",
             &["income", "expense"],

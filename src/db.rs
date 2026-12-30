@@ -16,6 +16,12 @@ impl From<i64> for Value {
     }
 }
 
+impl From<f64> for Value {
+    fn from(number: f64) -> Self {
+        Self::Real(number)
+    }
+}
+
 impl From<&str> for Value {
     fn from(text: &str) -> Self {
         Self::Text(text.into())
@@ -34,7 +40,7 @@ impl<T: Into<Value>> From<Option<T>> for Value {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Statement {
     pub sql: Cow<'static, str>,
     pub values: Vec<Value>,

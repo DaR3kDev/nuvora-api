@@ -2,26 +2,15 @@
 
 use serde_json::{Value, json};
 
-use super::day::{Day, last_day};
-
-/// The day of a month, or its last one when it is shorter. `month` can go over the year.
-fn day_in(year: i64, month: i64, day: i64) -> Day {
-    let all = year * 12 + month - 1;
-    let (year, month) = (all.div_euclid(12), all.rem_euclid(12) + 1);
-    Day {
-        year,
-        month,
-        day: day.min(last_day(year, month)),
-    }
-}
+use super::day::Day;
 
 /// The first `day` of a month that comes after `date`.
 fn next(day: i64, date: Day) -> Day {
-    let in_month = day_in(date.year, date.month, day);
+    let in_month = Day::in_month(date.year, date.month, day);
     if in_month > date {
         in_month
     } else {
-        day_in(date.year, date.month + 1, day)
+        Day::in_month(date.year, date.month + 1, day)
     }
 }
 
@@ -32,11 +21,11 @@ pub fn next_day(day: i64, date: &str) -> String {
 
 /// The last cutoff that already ended. What is bought on the day itself still counts in it.
 fn last_cutoff(cutoff_day: i64, today: Day) -> Day {
-    let in_month = day_in(today.year, today.month, cutoff_day);
+    let in_month = Day::in_month(today.year, today.month, cutoff_day);
     if in_month < today {
         in_month
     } else {
-        day_in(today.year, today.month - 1, cutoff_day)
+        Day::in_month(today.year, today.month - 1, cutoff_day)
     }
 }
 
@@ -53,7 +42,7 @@ impl Purchase {
             return self.amount;
         };
         // The first statement is the one that ends on the day of the purchase or after it.
-        let is_late = date > day_in(date.year, date.month, cutoff_day);
+        let is_late = date > Day::in_month(date.year, date.month, cutoff_day);
         let month_of = |day: Day| day.year * 12 + day.month;
         let statements = month_of(cutoff) - (month_of(date) + i64::from(is_late)) + 1;
         let count = statements.clamp(0, self.installments);

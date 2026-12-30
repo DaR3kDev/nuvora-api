@@ -5,7 +5,7 @@ use crate::auth::{self, devices};
 use crate::caller::Caller;
 use crate::db::Database;
 use crate::http::{Failure, Request, Response};
-use crate::records::{accounts, categories, transactions, transfers};
+use crate::records::{accounts, categories, debts, pockets, recurring, transactions, transfers};
 
 /// How the app says that it is not a browser. No page can use it as its own address.
 const APP: &str = "nuvora://";
@@ -80,6 +80,31 @@ async fn records_route<D: Database>(
         ("GET", ["transfers", id]) => transfers::get(who, id).await,
         ("PUT", ["transfers", id]) => transfers::update(who, id).await,
         ("DELETE", ["transfers", id]) => transfers::remove(who, id).await,
+        ("GET", ["pockets"]) => pockets::list(who).await,
+        ("POST", ["pockets"]) => pockets::create(who).await,
+        ("GET", ["pockets", id]) => pockets::get(who, id).await,
+        ("PUT", ["pockets", id]) => pockets::update(who, id).await,
+        ("DELETE", ["pockets", id]) => pockets::remove(who, id).await,
+        ("PUT", ["pockets", id, "status"]) => pockets::set_status(who, id).await,
+        ("GET", ["pockets", id, "movements"]) => pockets::movements(who, id).await,
+        ("POST", ["pocket-movements"]) => pockets::move_money(who).await,
+        ("POST", ["pocket-schedule"]) => recurring::run(who).await,
+        ("GET", ["debts"]) => debts::list(who).await,
+        ("POST", ["debts"]) => debts::create(who).await,
+        ("PUT", ["debts", id]) => debts::update(who, id).await,
+        ("DELETE", ["debts", id]) => debts::remove(who, id).await,
+        ("POST", ["debts", id, "payments"]) => debts::add_payment(who, id).await,
+        ("PUT", ["debts", id, "payments", payment]) => {
+            debts::update_payment(who, id, payment).await
+        }
+        ("DELETE", ["debts", id, "payments", payment]) => {
+            debts::remove_payment(who, id, payment).await
+        }
+        ("GET", ["recurring"]) => recurring::list(who).await,
+        ("POST", ["recurring"]) => recurring::create(who).await,
+        ("GET", ["recurring", id]) => recurring::get(who, id).await,
+        ("PUT", ["recurring", id]) => recurring::update(who, id).await,
+        ("DELETE", ["recurring", id]) => recurring::remove(who, id).await,
         _ => Err(NOT_FOUND),
     };
     answer.map(|body| Response::ok(&body))

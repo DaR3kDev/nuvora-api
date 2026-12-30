@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use crate::http::{Failure, Request};
 use crate::rules::is_day;
 use crate::rules::money::MAX_AMOUNT;
+use crate::rules::percent::is_exact;
 
 type Checked<T> = Result<T, Failure>;
 
@@ -59,10 +60,10 @@ impl Fields {
     }
 
     /// `missing` says what to write.
-    pub fn name(&self, missing: &'static str, max: usize) -> Checked<String> {
+    pub fn name(&self, key: &str, missing: &'static str, max: usize) -> Checked<String> {
         let name = self
             .0
-            .get("name")
+            .get(key)
             .and_then(Value::as_str)
             .unwrap_or_default()
             .trim();
@@ -79,18 +80,49 @@ impl Fields {
     }
 
     pub fn note(&self) -> Checked<String> {
-        let Some(note) = self.0.get("note") else {
-            return Ok(String::new());
-        };
-        match note.as_str().map(str::trim) {
-            Some(note) if note.encode_utf16().count() <= 120 => Ok(note.into()),
-            Some(_) => wrong("La nota admite máximo 120 caracteres."),
-            None => wrong("La nota debe ser un texto."),
+        self.text("note", 120, "La nota admite máximo 120 caracteres.")
+    }
+
+    /// It can be left empty.
+    pub fn text(&self, key: &str, max: usize, too_long: &'static str) -> Checked<String> {
+        match self.0.get(key).map(Value::as_str) {
+            None => Ok(String::new()),
+            Some(None) => wrong("Escribe un texto."),
+            Some(Some(text)) if text.trim().encode_utf16().count() > max => wrong(too_long),
+            Some(Some(text)) => Ok(text.trim().into()),
         }
     }
 
-    pub fn amount(&self) -> Checked<i64> {
-        self.whole("amount", &AMOUNT)
+    pub fn amount(&self, key: &str) -> Checked<i64> {
+        self.whole(key, &AMOUNT)
+    }
+
+    /// As in all that end in `or_none`, it can be empty but has to be there.
+    pub fn amount_or_none(&self, key: &str) -> Checked<Option<i64>> {
+        self.whole_or_none(key, &AMOUNT)
+    }
+
+    pub fn whole_or_none(&self, key: &str, rule: &Whole) -> Checked<Option<i64>> {
+        self.unless_null(key, || self.whole(key, rule))
+    }
+
+    fn unless_null<T>(&self, key: &str, read: impl FnOnce() -> Checked<T>) -> Checked<Option<T>> {
+        if self.0.get(key) == Some(&Value::Null) {
+            return Ok(None);
+        }
+        read().map(Some)
+    }
+
+    /// From `min` to 100, with up to two decimals.
+    pub fn percent(&self, key: &str, min: i64) -> Checked<f64> {
+        let percent = self.0.get(key).and_then(Value::as_f64);
+        percent
+            .filter(|percent| (min as f64..=100.0).contains(percent) && is_exact(*percent))
+            .ok_or_else(|| {
+                let message =
+                    format!("Escribe un porcentaje entre {min} y 100, con máximo dos decimales.");
+                Failure::told(400, message)
+            })
     }
 
     /// Of something that has to be chosen from a list. `missing` says what to choose.
@@ -101,7 +133,11 @@ impl Fields {
         }
     }
 
-    /// The same, when it can be left empty.
+    pub fn chosen_or_none(&self, key: &str, missing: &'static str) -> Checked<Option<String>> {
+        self.unless_null(key, || self.chosen(key, missing))
+    }
+
+    /// The same as `chosen`, when older versions of the app do not send it.
     pub fn maybe_text(&self, key: &str, message: &'static str) -> Checked<Option<String>> {
         match self.0.get(key) {
             None | Some(Value::Null) => Ok(None),
@@ -123,12 +159,35 @@ impl Fields {
         }
     }
 
-    pub fn date(&self) -> Checked<String> {
-        match self.0.get("date").and_then(Value::as_str) {
+    pub fn day(
+        &self,
+        key: &str,
+        missing: &'static str,
+        not_a_day: &'static str,
+    ) -> Checked<String> {
+        match self.0.get(key).and_then(Value::as_str) {
             Some(day) if is_day(day) => Ok(day.into()),
-            Some(_) => wrong("Escribe la fecha como AAAA-MM-DD, por ejemplo 2026-01-31."),
-            None => wrong("Escribe la fecha."),
+            Some(_) => wrong(not_a_day),
+            None => wrong(missing),
         }
+    }
+
+    pub fn day_or_none(
+        &self,
+        key: &str,
+        missing: &'static str,
+        not_a_day: &'static str,
+    ) -> Checked<Option<String>> {
+        self.unless_null(key, || self.day(key, missing, not_a_day))
+    }
+
+    /// Of a movement.
+    pub fn date(&self) -> Checked<String> {
+        self.day(
+            "date",
+            "Escribe la fecha.",
+            "Escribe la fecha como AAAA-MM-DD, por ejemplo 2026-01-31.",
+        )
     }
 
     pub fn yes_or_no(&self, key: &str) -> Checked<bool> {

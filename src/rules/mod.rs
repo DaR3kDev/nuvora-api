@@ -6,6 +6,7 @@ mod day;
 pub mod money;
 pub mod month;
 pub mod percent;
+pub mod repeat;
 
 pub fn is_day(text: &str) -> bool {
     day::Day::read(text).is_some()
@@ -36,6 +37,8 @@ mod tests {
                     "shareOf" => json!(percent::share_of(number(0), input[1].as_f64().unwrap())),
                     "rangeOf" => json!(month::Month::read(text(0)).unwrap().range()),
                     "nextDay" => json!(card::next_day(number(0), text(1))),
+                    "formatPercent" => json!(percent::format_percent(input[0].as_f64().unwrap())),
+                    "nextDate" => json!(repeat::next_date(text(0), text(1), text(2))),
                     "isDay" => json!(is_day(text(0))),
                     "isMonth" => json!(month::Month::read(text(0)).is_some()),
                     "cardStatus" => {

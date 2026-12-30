@@ -214,3 +214,82 @@ impl Server {
 pub fn json_of(answer: &Response) -> Json {
     serde_json::from_str(&answer.body).unwrap()
 }
+
+/// Someone signed in, with an account and the starting categories.
+pub struct User<'a> {
+    pub server: &'a Server,
+    pub cookie: String,
+}
+
+impl<'a> User<'a> {
+    pub fn new(server: &'a Server, name: &str) -> Self {
+        let cookie = cookie(&server.sign_up(name));
+        Self { server, cookie }
+    }
+
+    pub fn ask(&self, method: &str, path: &str, body: Json) -> (u16, Json) {
+        let answer = self
+            .server
+            .as_user(&self.cookie, method, &format!("/api/{path}"), body);
+        (answer.status, json_of(&answer))
+    }
+
+    pub fn get(&self, path: &str) -> Json {
+        let (status, body) = self.ask("GET", path, Json::Null);
+        assert_eq!(status, 200, "{path} {body}");
+        body
+    }
+
+    pub fn ok(&self, method: &str, path: &str, body: Json) {
+        let (status, answer) = self.ask(method, path, body.clone());
+        assert_eq!(status, 200, "{method} {path} {body} {answer}");
+    }
+
+    /// What it says when it is not possible.
+    pub fn no(&self, method: &str, path: &str, body: Json) -> (u16, String) {
+        let (status, answer) = self.ask(method, path, body);
+        (status, answer["error"].as_str().unwrap_or_default().into())
+    }
+
+    pub fn account(&self, number: u8, name: &str, balance: i64) -> String {
+        let id = id(number);
+        let body = json!({ "id": id, "name": name, "type": "bank", "initialBalance": balance });
+        self.ok("POST", "accounts", body);
+        id
+    }
+
+    pub fn category(&self, name: &str) -> String {
+        let all = self.get("categories");
+        let found = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["name"] == name);
+        found.unwrap()["id"].as_str().unwrap().into()
+    }
+
+    pub fn movement(&self, number: u8, account: &str, category: &str, amount: i64) -> Json {
+        let kind = if category == "Salario" {
+            "income"
+        } else {
+            "expense"
+        };
+        json!({
+            "id": id(number), "type": kind, "amount": amount, "accountId": account,
+            "categoryId": self.category(category), "date": "2025-12-29", "note": "Una nota"
+        })
+    }
+
+    /// Balance and what the pockets hold.
+    pub fn money(&self, account: &str) -> (i64, i64) {
+        let account = self.get(&format!("accounts/{account}"));
+        (
+            account["balance"].as_i64().unwrap(),
+            account["reserved"].as_i64().unwrap(),
+        )
+    }
+}
+
+pub fn id(number: u8) -> String {
+    format!("00000000-0000-4000-8000-0000000000{number:02}")
+}

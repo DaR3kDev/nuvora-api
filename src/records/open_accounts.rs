@@ -4,11 +4,11 @@ use crate::http::Failure;
 use crate::{mine, owner};
 
 /// Asks for the accounts that `check` looks at. The same one twice is one.
-pub fn select(who: &Who, one: &str, other: Option<&str>) -> Statement {
+pub fn select(who: &Who, one: Option<&str>, other: Option<&str>) -> Statement {
     mine!(
         who,
         [
-            "SELECT id, name, archived FROM accounts WHERE id IN (?3, ?4) AND user_id = ",
+            "SELECT id, name, archived, type FROM accounts WHERE id IN (?3, ?4) AND user_id = ",
             owner!()
         ],
         one,

@@ -2,9 +2,9 @@
 
 El servidor de [Nuvora](https://github.com/DaR3kDev/nuvora) en Rust, para Cloudflare Workers y Turso.
 Está en construcción: por ahora tiene los usuarios (registro, inicio de sesión, perfil,
-recuperación y dispositivos), las cuentas, las categorías, los movimientos y las transferencias. Usa
-las mismas tablas, contraseñas y sesiones que el servidor de la versión 2, así que los dos pueden
-trabajar a la vez.
+recuperación y dispositivos), las cuentas, las categorías, los movimientos, las transferencias, las
+cajitas, las deudas y los movimientos que se repiten. Usa las mismas tablas, contraseñas y sesiones
+que el servidor de la versión 2, así que los dos pueden trabajar a la vez.
 
 - `src/router.rs`: las rutas.
 - `src/auth`: usuarios, sesiones, dispositivos y límites de intentos.
