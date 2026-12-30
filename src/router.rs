@@ -2,8 +2,10 @@ use serde_json::json;
 
 use crate::Context;
 use crate::auth::{self, devices};
+use crate::caller::Caller;
 use crate::db::Database;
 use crate::http::{Failure, Request, Response};
+use crate::records::{accounts, categories, transactions, transfers};
 
 /// How the app says that it is not a browser. No page can use it as its own address.
 const APP: &str = "nuvora://";
@@ -39,8 +41,48 @@ async fn route<D: Database>(
         ("DELETE", path) if let Some(id) = path.strip_prefix("/api/devices/") => {
             devices::close(request, context, id).await
         }
-        _ => Err(Failure::code(404, "NOT_FOUND", "Not found")),
+        (_, path) if path.starts_with("/api/auth/") => Err(NOT_FOUND),
+        _ => records_route(method, request, context).await,
     }
+}
+
+const NOT_FOUND: Failure = Failure::code(404, "NOT_FOUND", "Not found");
+
+async fn records_route<D: Database>(
+    method: &str,
+    request: &Request,
+    context: &Context<'_, D>,
+) -> Result<Response, Failure> {
+    let path = request.path.strip_prefix("/api/").ok_or(NOT_FOUND)?;
+    let path: Vec<&str> = path.split('/').collect();
+    let who = &Caller::new(request, context)?;
+    let answer = match (method, path.as_slice()) {
+        ("GET", ["accounts"]) => accounts::list(who).await,
+        ("POST", ["accounts"]) => accounts::create(who).await,
+        ("GET", ["accounts", id]) => accounts::get(who, id).await,
+        ("PUT", ["accounts", id]) => accounts::update(who, id).await,
+        ("DELETE", ["accounts", id]) => accounts::remove(who, id).await,
+        ("PUT", ["accounts", id, "status"]) => accounts::set_archived(who, id).await,
+        ("GET", ["accounts", id, "card"]) => accounts::card_status(who, id).await,
+        ("GET", ["categories"]) => categories::list(who).await,
+        ("POST", ["categories"]) => categories::create(who).await,
+        ("GET", ["categories", id]) => categories::get(who, id).await,
+        ("PUT", ["categories", id]) => categories::update(who, id).await,
+        ("DELETE", ["categories", id]) => categories::remove(who, id).await,
+        ("GET", ["transactions"]) => transactions::list(who).await,
+        ("POST", ["transactions"]) => transactions::create(who).await,
+        ("GET", ["transactions", "search"]) => transactions::search(who).await,
+        ("GET", ["transactions", id]) => transactions::get(who, id).await,
+        ("PUT", ["transactions", id]) => transactions::update(who, id).await,
+        ("DELETE", ["transactions", id]) => transactions::remove(who, id).await,
+        ("GET", ["transfers"]) => transfers::list(who).await,
+        ("POST", ["transfers"]) => transfers::create(who).await,
+        ("GET", ["transfers", id]) => transfers::get(who, id).await,
+        ("PUT", ["transfers", id]) => transfers::update(who, id).await,
+        ("DELETE", ["transfers", id]) => transfers::remove(who, id).await,
+        _ => Err(NOT_FOUND),
+    };
+    answer.map(|body| Response::ok(&body))
 }
 
 /// Another page could write in the name of whoever is signed in here.

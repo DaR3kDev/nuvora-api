@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+
+use percent_encoding::percent_decode_str;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -8,12 +11,26 @@ pub struct Request {
     /// `https://host`, without a path.
     pub origin: String,
     pub path: String,
+    /// As it comes in the address, without the "?".
+    pub query: String,
     /// With their names in lowercase.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
 impl Request {
+    /// What comes in the address with a name, if it says something.
+    pub fn asked(&self, name: &str) -> Option<String> {
+        let (_, value) = self
+            .query
+            .split('&')
+            .filter_map(|one| one.split_once('='))
+            .find(|(key, _)| *key == name)?;
+        let value = value.replace('+', " ");
+        let value = percent_decode_str(&value).decode_utf8_lossy();
+        (!value.is_empty()).then(|| value.into_owned())
+    }
+
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -96,7 +113,10 @@ pub enum Failure {
         message: &'static str,
     },
     /// Already written for the person.
-    Said { status: u16, error: &'static str },
+    Said {
+        status: u16,
+        error: Cow<'static, str>,
+    },
     /// Milliseconds are not worth it: seconds to wait.
     TooMany { wait: i64 },
     /// Nothing the person can fix. It goes to the log, without their data.
@@ -107,7 +127,18 @@ impl Failure {
     pub const SIGNED_OUT: Self = Self::said(401, "Tu sesión terminó. Vuelve a entrar.");
 
     pub const fn said(status: u16, error: &'static str) -> Self {
-        Self::Said { status, error }
+        Self::Said {
+            status,
+            error: Cow::Borrowed(error),
+        }
+    }
+
+    /// Like `said`, with something of theirs in the text.
+    pub fn told(status: u16, error: String) -> Self {
+        Self::Said {
+            status,
+            error: Cow::Owned(error),
+        }
     }
 
     pub const fn code(status: u16, code: &'static str, message: &'static str) -> Self {

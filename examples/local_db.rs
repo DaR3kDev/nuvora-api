@@ -1,32 +1,73 @@
 //! A database of this computer that is asked like Turso, to try the server without the real one:
 //! `cargo run --example local_db -- file.sqlite 8126`
 
-use std::{cell::RefCell, env};
+use std::{collections::HashMap, env, sync::Mutex, thread};
 
 use rusqlite::{Connection, types::Value as Sql};
 use serde_json::{Value, json};
 use tiny_http::{Response, Server};
+
+/// The open transactions, each with its own connection, by the text that finds them again.
+type Streams = Mutex<HashMap<String, Connection>>;
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let [file, port] = args.as_slice() else {
         panic!("local_db <file> <port>")
     };
-    let db = RefCell::new(Connection::open(file).expect("the file opens"));
-    db.borrow()
-        .execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000")
-        .expect("it is a database");
     // Only this computer can ask.
     let server = Server::http(format!("127.0.0.1:{port}")).expect("the port is free");
     println!("http://127.0.0.1:{port}");
-    for mut request in server.incoming_requests() {
-        let mut text = String::new();
-        let _ = request.as_reader().read_to_string(&mut text);
-        let asked: Value = serde_json::from_str(&text).unwrap_or_default();
-        let result = run(&db.borrow(), &asked["requests"][0]["batch"]["steps"]);
-        let answer = json!({ "results": [{ "type": "ok", "response": { "type": "batch", "result": result } }] });
-        let _ = request.respond(Response::from_string(answer.to_string()));
+    let streams = Streams::default();
+    // One transaction waits for another without stopping the rest.
+    thread::scope(|scope| {
+        for name in 0..4 {
+            let (server, streams) = (&server, &streams);
+            scope.spawn(move || {
+                for (count, mut request) in server.incoming_requests().enumerate() {
+                    let mut text = String::new();
+                    let _ = request.as_reader().read_to_string(&mut text);
+                    let asked = serde_json::from_str(&text).unwrap_or_default();
+                    let answer = answer(file, streams, &asked, format!("{name}-{count}"));
+                    let _ = request.respond(Response::from_string(answer.to_string()));
+                }
+            });
+        }
+    });
+}
+
+fn answer(file: &str, streams: &Streams, asked: &Value, next: String) -> Value {
+    let db = match asked["baton"].as_str() {
+        Some(baton) => match streams.lock().unwrap().remove(baton) {
+            Some(db) => db,
+            None => {
+                return json!({ "results": [{ "type": "error", "error": { "message": "The stream has expired" } }] });
+            }
+        },
+        None => {
+            let db = Connection::open(file).expect("the file opens");
+            db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000")
+                .expect("it is a database");
+            db
+        }
+    };
+    let (mut results, mut is_open) = (vec![], true);
+    for request in asked["requests"].as_array().into_iter().flatten() {
+        if request["type"] == "close" {
+            is_open = false;
+            results.push(json!({ "type": "ok", "response": { "type": "close" } }));
+        } else {
+            let result = run(&db, &request["batch"]["steps"]);
+            results
+                .push(json!({ "type": "ok", "response": { "type": "batch", "result": result } }));
+        }
     }
+    // Closing the connection undoes what was not saved.
+    let baton = is_open.then(|| {
+        streams.lock().unwrap().insert(next.clone(), db);
+        next
+    });
+    json!({ "baton": baton, "base_url": null, "results": results })
 }
 
 fn is_met(condition: &Value, results: &[Value]) -> bool {
@@ -70,6 +111,7 @@ fn execute(db: &Connection, statement: &Value) -> rusqlite::Result<Vec<Vec<Value
                         .expect("a number"),
                 ),
                 Some("text") => Sql::Text(value["value"].as_str().expect("a text").into()),
+                Some("float") => Sql::Real(value["value"].as_f64().expect("a number")),
                 _ => Sql::Null,
             });
     let columns = prepared.column_count();

@@ -1,12 +1,16 @@
 # nuvora-api
 
 El servidor de [Nuvora](https://github.com/DaR3kDev/nuvora) en Rust, para Cloudflare Workers y Turso.
-Está en construcción: por ahora tiene todo lo de la cuenta (registro, inicio de sesión, perfil,
-contraseña, código de recuperación y dispositivos). Usa las mismas tablas, contraseñas y sesiones que
-el servidor de la versión 2, así que los dos pueden trabajar a la vez.
+Está en construcción: por ahora tiene los usuarios (registro, inicio de sesión, perfil,
+recuperación y dispositivos), las cuentas, las categorías, los movimientos y las transferencias. Usa
+las mismas tablas, contraseñas y sesiones que el servidor de la versión 2, así que los dos pueden
+trabajar a la vez.
 
 - `src/router.rs`: las rutas.
 - `src/auth`: usuarios, sesiones, dispositivos y límites de intentos.
+- `src/records`: lo que cada persona registra.
+- `src/caller.rs`: quién pregunta. Cada consulta solo ve los datos de su dueño.
+- `src/rules`: reglas del dinero y las fechas, iguales a las de `rust/rules` en la app.
 - `src/turso.rs`: cómo se le pregunta a la base de datos.
 - `src/worker.rs`: lo único que sabe que corre en Cloudflare.
 - `examples/local_db.rs`: una base de datos de este computador que responde como Turso.

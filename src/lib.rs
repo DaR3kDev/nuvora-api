@@ -2,9 +2,13 @@
 //! `worker` knows where it runs.
 
 mod auth;
+mod caller;
 pub mod db;
+mod fields;
 pub mod http;
+mod records;
 mod router;
+mod rules;
 mod time;
 pub mod turso;
 #[cfg(target_arch = "wasm32")]
