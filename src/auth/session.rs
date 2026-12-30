@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::user::{COLUMNS, User, user_columns};
 use super::{cookie, random};
 use crate::Context;
-use crate::db::{Database, Statement};
+use crate::db::{Database, Row, Statement};
 use crate::http::{Failure, Request, Response};
 use crate::sql;
 use crate::time::iso;
@@ -58,22 +58,19 @@ impl Session {
     }
 }
 
-/// Who is asking. It always looks in the database, so a session closed from another device ends now.
-pub async fn find<D: Database>(
-    request: &Request,
-    context: &Context<'_, D>,
-) -> Result<Option<(Session, User)>, Failure> {
-    let Some(token) = cookie::read(request, context.secret)? else {
-        return Ok(None);
-    };
-    let found = context.db.run(vec![sql!(
+pub fn query(token: &str, now: i64) -> Statement {
+    sql!(
         concat!(
             "SELECT ", user_columns!(), ", s.id, s.expires_at, s.ip_address, s.user_agent, s.created_at, s.updated_at
              FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id WHERE s.token = ?1 AND s.expires_at > ?2"
         ),
-        &token, context.now
-    )]).await?;
-    let Some(row) = found.first().and_then(|rows| rows.first()) else {
+        token, now
+    )
+}
+
+/// What `query` found.
+pub fn read(rows: &[Row], token: String) -> Result<Option<(Session, User)>, Failure> {
+    let Some(row) = rows.first() else {
         return Ok(None);
     };
     let user = User::read(row)?;
@@ -88,6 +85,18 @@ pub async fn find<D: Database>(
         updated_at: row.integer(COLUMNS + 5)?,
     };
     Ok(Some((session, user)))
+}
+
+/// Who is asking. It always looks in the database, so a session closed from another device ends now.
+async fn find<D: Database>(
+    request: &Request,
+    context: &Context<'_, D>,
+) -> Result<Option<(Session, User)>, Failure> {
+    let Some(token) = cookie::read(request, context.secret)? else {
+        return Ok(None);
+    };
+    let found = context.db.run(vec![query(&token, context.now)]).await?;
+    read(&found[0], token)
 }
 
 pub async fn session<D: Database>(

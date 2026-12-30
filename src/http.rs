@@ -95,6 +95,8 @@ pub enum Failure {
         code: &'static str,
         message: &'static str,
     },
+    /// Already written for the person.
+    Said { status: u16, error: &'static str },
     /// Milliseconds are not worth it: seconds to wait.
     TooMany { wait: i64 },
     /// Nothing the person can fix. It goes to the log, without their data.
@@ -102,6 +104,12 @@ pub enum Failure {
 }
 
 impl Failure {
+    pub const SIGNED_OUT: Self = Self::said(401, "Tu sesión terminó. Vuelve a entrar.");
+
+    pub const fn said(status: u16, error: &'static str) -> Self {
+        Self::Said { status, error }
+    }
+
     pub const fn code(status: u16, code: &'static str, message: &'static str) -> Self {
         Self::Code {
             status,
@@ -125,6 +133,7 @@ impl From<Failure> for Response {
                 code,
                 message,
             } => Self::json(status, &json!({ "code": code, "message": message })),
+            Failure::Said { status, error } => Self::json(status, &json!({ "error": error })),
             Failure::TooMany { wait } => Self::json(
                 429,
                 &json!({ "message": "Too many requests. Please try again later." }),

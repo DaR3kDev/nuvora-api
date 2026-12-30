@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+use super::common_password::is_common;
 use crate::db::{Error, Row};
 use crate::http::Failure;
 use crate::time::iso;
@@ -103,6 +104,46 @@ pub fn is_email(text: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         })
+}
+
+pub const TAKEN: Failure = Failure::code(
+    400,
+    "USERNAME_IS_ALREADY_TAKEN",
+    "Username is already taken. Please try another.",
+);
+
+/// The drawings to choose from. Each account keeps the name of one, or none for the initial.
+const AVATARS: &str = "rabbit deer cat dog fox bear owl frog penguin mountain sunset beach night
+forest plant rocket bike ball music coffee star camera book balloon";
+
+pub fn is_avatar(image: &str) -> bool {
+    image
+        .strip_prefix("symbol:")
+        .is_some_and(|name| AVATARS.split_whitespace().any(|known| known == name))
+}
+
+pub fn is_name(name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty() && name.encode_utf16().count() <= 60
+}
+
+/// Whoever already has a common one can still sign in: it only stops new ones.
+pub fn check_new_password(password: &str) -> Result<(), Failure> {
+    if is_common(password) {
+        return Err(Failure::code(400, "COMMON_PASSWORD", "Common password"));
+    }
+    check_both_lengths(password)
+}
+
+pub fn check_both_lengths(password: &str) -> Result<(), Failure> {
+    if password.encode_utf16().count() < 8 {
+        return Err(Failure::code(
+            400,
+            "PASSWORD_TOO_SHORT",
+            "Password too short",
+        ));
+    }
+    check_length(password)
 }
 
 /// The same limits for a password that is typed anywhere.

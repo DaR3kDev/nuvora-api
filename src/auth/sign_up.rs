@@ -4,18 +4,13 @@ use serde_json::json;
 use super::attempts::{self, SIGN_UP};
 use super::common_password::is_common;
 use super::session::Session;
-use super::user::{User, check_length, check_username, fold, is_email};
+use super::user::{TAKEN, User, check_both_lengths, check_username, fold, is_email, is_name};
 use super::{password, random};
 use crate::Context;
 use crate::db::{Database, Statement};
 use crate::http::{Failure, Request, Response};
 use crate::sql;
 
-const TAKEN: Failure = Failure::code(
-    400,
-    "USERNAME_IS_ALREADY_TAKEN",
-    "Username is already taken. Please try another.",
-);
 const EMAIL_TAKEN: Failure = Failure::code(
     422,
     "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL",
@@ -71,16 +66,8 @@ pub async fn sign_up<D: Database>(
     if !is_email(&input.email) {
         return Err(Failure::code(400, "INVALID_EMAIL", "Invalid email"));
     }
-    if input.password.encode_utf16().count() < 8 {
-        return Err(Failure::code(
-            400,
-            "PASSWORD_TOO_SHORT",
-            "Password too short",
-        ));
-    }
-    check_length(&input.password)?;
-    let name = input.name.trim();
-    if name.is_empty() || name.encode_utf16().count() > 60 {
+    check_both_lengths(&input.password)?;
+    if !is_name(&input.name) {
         return Err(Failure::code(400, "INVALID_USER", "Invalid name or image"));
     }
     if let Some(row) = answers[2].first() {

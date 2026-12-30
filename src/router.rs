@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use crate::Context;
-use crate::auth;
+use crate::auth::{self, devices};
 use crate::db::Database;
 use crate::http::{Failure, Request, Response};
 
@@ -29,6 +29,16 @@ async fn route<D: Database>(
         ("POST", "/api/auth/sign-in/email") => auth::sign_in_with_email(request, context).await,
         ("POST", "/api/auth/sign-up/email") => auth::sign_up(request, context).await,
         ("POST", "/api/auth/sign-out") => auth::sign_out(request, context).await,
+        ("POST", "/api/auth/sign-in/recovery") => auth::recover(request, context).await,
+        ("POST", "/api/auth/recovery-code") => auth::new_recovery_code(request, context).await,
+        ("POST", "/api/auth/update-user") => auth::update_user(request, context).await,
+        ("POST", "/api/auth/change-password") => auth::change_password(request, context).await,
+        ("POST", "/api/auth/delete-user") => auth::delete_user(request, context).await,
+        ("GET", "/api/devices") => devices::list(request, context).await,
+        ("DELETE", "/api/devices") => devices::close_others(request, context).await,
+        ("DELETE", path) if let Some(id) = path.strip_prefix("/api/devices/") => {
+            devices::close(request, context, id).await
+        }
         _ => Err(Failure::code(404, "NOT_FOUND", "Not found")),
     }
 }
@@ -42,6 +52,8 @@ fn check_origin(request: &Request) -> Result<(), Failure> {
         Some(from) if from == request.origin || from == APP => Ok(()),
         Some(_) => Err(Failure::code(403, "INVALID_ORIGIN", "Invalid origin")),
         None if request.header("cookie").is_none() => Ok(()),
+        // The app of version 2 does not say it here. Browsers always do, and ask before a DELETE.
+        None if !request.path.starts_with("/api/auth/") => Ok(()),
         None => Err(Failure::code(
             403,
             "MISSING_OR_NULL_ORIGIN",

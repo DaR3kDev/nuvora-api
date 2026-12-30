@@ -85,7 +85,11 @@ impl Server {
         let request = Request {
             method: method.into(),
             origin: "https://nuvora.test".into(),
-            path: format!("/api/auth/{path}"),
+            path: if path.starts_with('/') {
+                path.into()
+            } else {
+                format!("/api/auth/{path}")
+            },
             headers: all,
             body: body.into(),
         };
@@ -386,4 +390,308 @@ fn another_page_cannot_write() {
             .status,
         400
     );
+}
+
+/// Someone signed in on a device.
+impl Server {
+    fn as_user(&self, cookie: &str, method: &str, path: &str, body: Json) -> Response {
+        let headers = [
+            ("content-type", "application/json"),
+            ("expo-origin", "nuvora://"),
+            ("cookie", cookie),
+        ];
+        self.send(method, path, &headers, &body.to_string())
+    }
+}
+
+fn json_of(answer: &Response) -> Json {
+    serde_json::from_str(&answer.body).unwrap()
+}
+
+#[test]
+fn changes_only_what_was_sent() {
+    let server = Server::new();
+    let ana = cookie(&server.sign_up("ana"));
+    let change = |body| code(&server.as_user(&ana, "POST", "update-user", body));
+    let ok = (200, String::new());
+    assert_eq!(
+        change(json!({ "name": "Ana María", "image": "symbol:fox" })),
+        ok
+    );
+    assert_eq!(change(json!({ "username": "Ána.M", "monthStart": 15 })), ok);
+    let user = &server.session(&ana).0["user"];
+    assert_eq!(
+        [&user["name"], &user["username"], &user["image"]],
+        ["Ana María", "ana.m", "symbol:fox"]
+    );
+    assert_eq!(user["monthStart"], 15);
+    // Back to the initial.
+    assert_eq!(change(json!({ "image": null })), ok);
+    assert_eq!(server.session(&ana).0["user"]["image"], Json::Null);
+    assert_eq!(server.session(&ana).0["user"]["name"], "Ana María");
+    // Their own name is not taken.
+    assert_eq!(change(json!({ "username": "ana.m" })), ok);
+
+    server.sign_up("luis");
+    for (body, expected) in [
+        (json!({ "username": "LUIS" }), "USERNAME_IS_ALREADY_TAKEN"),
+        (json!({ "username": "" }), "USERNAME_TOO_SHORT"),
+        (json!({ "name": " " }), "INVALID_USER"),
+        (
+            json!({ "image": "https://otra.test/a.png" }),
+            "INVALID_USER",
+        ),
+        (json!({ "image": "symbol:nada" }), "INVALID_USER"),
+        (json!({ "monthStart": 32 }), "VALIDATION_ERROR"),
+        (json!({ "email": "a@casa.co" }), "EMAIL_CAN_NOT_BE_UPDATED"),
+        (json!({ "emailVerified": true }), "NO_CHANGES"),
+    ] {
+        assert_eq!(change(body.clone()), (400, expected.into()), "{body}");
+    }
+    let nobody = server.post("update-user", json!({ "name": "x" }));
+    assert_eq!(code(&nobody), (401, "UNAUTHORIZED".into()));
+}
+
+#[test]
+fn a_new_password_closes_the_other_devices() {
+    let server = Server::new();
+    let phone = cookie(&server.sign_up("ana"));
+    let laptop = cookie(&server.sign_in("ana", PASSWORD));
+    let luis = cookie(&server.sign_up("luis"));
+    let change = |current: &str, next: &str| {
+        let body =
+            json!({ "currentPassword": current, "newPassword": next, "revokeOtherSessions": true });
+        server.as_user(&phone, "POST", "change-password", body)
+    };
+    assert_eq!(
+        code(&change("no-es-esta", "otra-clave-9")),
+        (400, "INVALID_PASSWORD".into())
+    );
+    assert_eq!(
+        code(&change(PASSWORD, "clave2024")),
+        (400, "COMMON_PASSWORD".into())
+    );
+    assert_ne!(server.session(&laptop).0, Json::Null);
+
+    let answer = change(PASSWORD, "otra-clave-9");
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_ne!(server.session(&cookie(&answer)).0, Json::Null);
+    for closed in [&phone, &laptop] {
+        assert_eq!(server.session(closed).0, Json::Null);
+    }
+    assert_ne!(server.session(&luis).0, Json::Null);
+    assert_eq!(server.sign_in("ana", PASSWORD).status, 401);
+    assert_eq!(server.sign_in("ana", "otra-clave-9").status, 200);
+    assert_eq!(server.sign_in("luis", PASSWORD).status, 200);
+}
+
+#[test]
+fn a_phone_left_open_is_not_enough_to_guess_the_password() {
+    let server = Server::new();
+    let ana = cookie(&server.sign_up("ana"));
+    let ask = |password: &str| {
+        server
+            .as_user(
+                &ana,
+                "POST",
+                "recovery-code",
+                json!({ "password": password }),
+            )
+            .status
+    };
+    for _ in 0..10 {
+        assert_eq!(ask("no-es-esta"), 400);
+    }
+    assert_eq!(ask(PASSWORD), 429);
+}
+
+#[test]
+fn a_recovery_code_works_once() {
+    let server = Server::new();
+    let ana = cookie(&server.sign_up("ana"));
+    let answer = server.as_user(
+        &ana,
+        "POST",
+        "recovery-code",
+        json!({ "password": PASSWORD }),
+    );
+    let first = json_of(&answer)["code"].as_str().unwrap().to_owned();
+    // Only its hash is saved.
+    let saved = format!("SELECT count(*) FROM auth_recovery_codes WHERE hash LIKE '%{first}%'");
+    assert_eq!(server.count(&saved), 0);
+
+    let recover = |user: &str, code: &str, password: &str| {
+        let body = json!({ "user": user, "code": code, "password": password });
+        server.post("sign-in/recovery", body)
+    };
+    let wrong = "0000-0000-0000-0000";
+    for answer in [
+        recover("ana", wrong, "otra-clave-9"),
+        recover("nadie", &first, "otra-clave-9"),
+    ] {
+        assert_eq!(code(&answer), (401, "INVALID_RECOVERY_CODE".into()));
+    }
+    assert_eq!(recover("ana", "123", "otra-clave-9").status, 400);
+    assert_eq!(
+        code(&recover("ana", &first, "clave2024")),
+        (400, "COMMON_PASSWORD".into())
+    );
+    assert_ne!(server.session(&ana).0, Json::Null);
+
+    let answer = recover(
+        " Ana ",
+        &first.to_lowercase().replace('-', ""),
+        "otra-clave-9",
+    );
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let next = json_of(&answer)["code"].as_str().unwrap().to_owned();
+    assert_ne!(next, first);
+    assert_ne!(server.session(&cookie(&answer)).0, Json::Null);
+    assert_eq!(server.session(&ana).0, Json::Null);
+    assert_eq!(server.count("SELECT count(*) FROM auth_sessions"), 1);
+    assert_eq!(server.sign_in("ana", "otra-clave-9").status, 200);
+
+    assert_eq!(recover("ana", &first, "tercera-clave-9").status, 401);
+    assert_eq!(
+        recover("ana@nuvora.invalid", &next, "tercera-clave-9").status,
+        200
+    );
+}
+
+/// Two requests with the same code: both find it, and then one is faster.
+#[test]
+fn a_code_used_twice_at_once_changes_the_password_once() {
+    let server = Server::new();
+    let ana = cookie(&server.sign_up("ana"));
+    let answer = server.as_user(
+        &ana,
+        "POST",
+        "recovery-code",
+        json!({ "password": PASSWORD }),
+    );
+    let used = json_of(&answer)["code"].as_str().unwrap().to_owned();
+    // Between the two trips of the slow one, the code changes.
+    server
+        .db
+        .0
+        .borrow()
+        .execute_batch(
+            "CREATE TRIGGER faster BEFORE UPDATE OF hash ON auth_recovery_codes WHEN OLD.hash <> 'taken'
+             BEGIN UPDATE auth_recovery_codes SET hash = 'taken' WHERE user_id = OLD.user_id; SELECT RAISE(IGNORE); END",
+        )
+        .unwrap();
+    let body = json!({ "user": "ana", "code": used, "password": "otra-clave-9" });
+    assert_eq!(server.post("sign-in/recovery", body).status, 401);
+    assert_ne!(server.session(&ana).0, Json::Null);
+    assert_eq!(server.count("SELECT count(*) FROM auth_sessions"), 1);
+    assert_eq!(server.sign_in("ana", PASSWORD).status, 200);
+}
+
+#[test]
+fn closes_devices_of_its_own_user_only() {
+    let server = Server::new();
+    let phone = cookie(&server.sign_up("ana"));
+    let laptop = cookie(&server.sign_in("ana", PASSWORD));
+    let luis = cookie(&server.sign_up("luis"));
+    // As the app of version 2 asks: without saying where from.
+    let ask = |cookie: &str, method: &str, id: &str| {
+        let path = format!("/api/devices{id}");
+        server.send(method, &path, &[("cookie", cookie)], "")
+    };
+    let list = json_of(&ask(&phone, "GET", ""));
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[0]["current"], true);
+    assert_eq!(
+        list[1],
+        json!({ "id": list[1]["id"], "name": "App en Android", "isApp": true, "current": false, "since": START, "lastUsed": START })
+    );
+    let here = format!("/{}", list[0]["id"].as_str().unwrap());
+    let other = format!("/{}", list[1]["id"].as_str().unwrap());
+
+    assert_eq!(ask(&luis, "DELETE", &other).status, 404);
+    assert_ne!(server.session(&laptop).0, Json::Null);
+    assert_eq!(ask(&phone, "DELETE", &here).status, 400);
+    assert_eq!(ask(&phone, "DELETE", &other).status, 200);
+    assert_eq!(server.session(&laptop).0, Json::Null);
+    assert_eq!(ask(&laptop, "GET", "").status, 401);
+    assert_eq!(ask(&laptop, "DELETE", "").status, 401);
+    assert_eq!(ask(&laptop, "DELETE", &here).status, 401);
+
+    let tablet = cookie(&server.sign_in("ana", PASSWORD));
+    assert_eq!(ask(&phone, "DELETE", "").status, 200);
+    assert_eq!(server.session(&tablet).0, Json::Null);
+    for open in [&phone, &luis] {
+        assert_ne!(server.session(open).0, Json::Null);
+    }
+    let elsewhere = [("cookie", phone.as_str()), ("origin", "https://otra.test")];
+    let answer = server.send("DELETE", "/api/devices", &elsewhere, "");
+    assert_eq!(answer.status, 403);
+}
+
+#[test]
+fn deletes_everything_of_one_user_and_nothing_of_another() {
+    let server = Server::new();
+    let ana = cookie(&server.sign_up("ana"));
+    let luis = cookie(&server.sign_up("luis"));
+    for cookie in [&ana, &luis] {
+        server.as_user(
+            cookie,
+            "POST",
+            "recovery-code",
+            json!({ "password": PASSWORD }),
+        );
+    }
+    // One record of each kind for both, all pointing to each other.
+    server
+        .db
+        .0
+        .borrow()
+        .execute_batch(include_str!("one_of_each.sql"))
+        .unwrap();
+    let tables: Vec<String> = {
+        let db = server.db.0.borrow();
+        let mut query = db
+            .prepare("SELECT m.name FROM sqlite_schema m, pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'user_id'")
+            .unwrap();
+        query
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let owned = |name: &str| {
+        let count = |table: &String| {
+            server.count(&format!("SELECT count(*) FROM {table} WHERE user_id IN (SELECT id FROM auth_users WHERE username = '{name}')"))
+        };
+        tables.iter().map(count).collect::<Vec<_>>()
+    };
+    let before = owned("luis");
+    // A table that is added later has to be here too.
+    assert!(
+        before.iter().all(|count| *count > 0),
+        "{tables:?} {before:?}"
+    );
+    assert_eq!(owned("ana"), before);
+
+    let delete = |password: &str| {
+        server.as_user(&ana, "POST", "delete-user", json!({ "password": password }))
+    };
+    assert_eq!(delete("no-es-esta").status, 400);
+    let nothing = server.as_user(&ana, "POST", "delete-user", json!({}));
+    assert_eq!(nothing.status, 400);
+    assert_eq!(owned("ana"), before);
+
+    let answer = delete(PASSWORD);
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(server.count("SELECT count(*) FROM auth_users"), 1);
+    assert_eq!(owned("luis"), before);
+    for (table, count) in tables.iter().zip(&before) {
+        assert_eq!(
+            server.count(&format!("SELECT count(*) FROM {table}")),
+            *count,
+            "{table}"
+        );
+    }
+    assert_eq!(server.session(&ana).0, Json::Null);
+    assert_eq!(server.sign_in("ana", PASSWORD).status, 401);
 }

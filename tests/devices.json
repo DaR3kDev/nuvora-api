@@ -1,0 +1,92 @@
+[
+  [
+    "",
+    "Dispositivo desconocido",
+    false
+  ],
+  [
+    "okhttp/4.12.0",
+    "App en Android",
+    true
+  ],
+  [
+    "Nuvora/1 CFNetwork/1490 Darwin/23",
+    "App en iPhone",
+    true
+  ],
+  [
+    "Mozilla/5.0 (Windows NT 10.0) Chrome/140 Safari/537 Edg/140",
+    "Edge en Windows",
+    false
+  ],
+  [
+    "Mozilla/5.0 (Linux; Android 15) Chrome/140 Safari/537 EdgA/140",
+    "Edge en Android",
+    false
+  ],
+  [
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18 like Mac OS X) EdgiOS/140 Safari/604",
+    "Edge en iPhone",
+    false
+  ],
+  [
+    "Mozilla/5.0 (Windows) Edge/18",
+    "Edge en Windows",
+    false
+  ],
+  [
+    "Mozilla/5.0 (Windows NT 10.0) Chrome/140 Safari/537 OPR/110",
+    "Opera en Windows",
+    false
+  ],
+  [
+    "Mozilla/5.0 (Linux; Android 14) SamsungBrowser/25 Chrome/121 Safari/537",
+    "Samsung Internet en Android",
+    false
+  ],
+  [
+    "Mozilla/5.0 (X11; Linux x86_64) Firefox/140",
+    "Firefox en Linux",
+    false
+  ],
+  [
+    "Mozilla/5.0 (iPhone; like Mac OS X) FxiOS/130 Safari/605",
+    "Firefox en iPhone",
+    false
+  ],
+  [
+    "Mozilla/5.0 (X11; CrOS x86_64) Chrome/140 Safari/537",
+    "Chrome en Chromebook",
+    false
+  ],
+  [
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Version/18 Safari/605",
+    "Safari en Mac",
+    false
+  ],
+  [
+    "Mozilla/5.0 (iPad; CPU OS 18 like Mac OS X) CriOS/140 Safari/604",
+    "Chrome en iPad",
+    false
+  ],
+  [
+    "Mozilla/5.0 (Linux; Android 15) Chrome/140 Safari/537",
+    "Chrome en Android",
+    false
+  ],
+  [
+    "curl/8",
+    "Dispositivo desconocido",
+    false
+  ],
+  [
+    "Android",
+    "Android",
+    false
+  ],
+  [
+    "Chrome/1",
+    "Chrome",
+    false
+  ]
+]
