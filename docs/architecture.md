@@ -13,7 +13,7 @@ src/
 │   └── state.rs       lo que necesita cada petición
 ├── config/            configuración tipada: settings (qué) y environment (de dónde sale)
 ├── shared/            error, response, types y utils: no conoce ningún módulo
-├── infrastructure/    base de datos, sesiones y contraseñas, y registros
+├── infrastructure/    base de datos, sesiones, contraseñas y cifrado, y registros
 ├── modules/           lo que hace Nuvora
 └── documentation/     OpenAPI y la página de Scalar
 migrations/            el esquema
@@ -87,6 +87,14 @@ Las metas de ahorro son parte de `pockets`. No hay notificaciones: la API nunca 
   sesión solo se guarda si la contraseña sigue siendo la misma (`insert_confirmed`). Lo que la pide
   otra vez, como cambiarla o borrar la cuenta, pasa por `confirm` y se escribe con `finish`.
 
+## Los datos personales
+
+El nombre de la persona, con quién es cada deuda y su nota, los textos de las cajitas, y la IP y el
+dispositivo de cada sesión van cifrados. `infrastructure` los cifra al escribir la consulta, y se abren con
+`Cipher` al leer la fila. Lo que solo hay que volver a encontrar, como la IP de un intento, pasa por
+`Cipher::hide`. Qué más se guarda, por qué y cuánto dura está
+en [datos-personales.md](datos-personales.md).
+
 ## Las consultas
 
 - Las escribe SeaORM desde las tablas de `infrastructure/database/entities/`: si una columna no
@@ -114,6 +122,7 @@ La lee `config/settings.rs`. Si algo falta o está mal, el error dice cuál es, 
 | `TURSO_DATABASE_URL` | La dirección de la base: `libsql://` o `https://` | Secreto en Cloudflare |
 | `TURSO_AUTH_TOKEN` | La clave de la base. Solo puede faltar con una de este computador | Secreto en Cloudflare |
 | `AUTH_SECRET` | Firma las sesiones. Al menos 32 caracteres; al cambiarlo, todos tienen que volver a entrar | Secreto en Cloudflare |
+| `DATA_KEY` | Cifra los datos personales. Al menos 32 caracteres, distinta de `AUTH_SECRET`; **si se pierde o se cambia, esos datos se pierden** | Secreto en Cloudflare |
 | `WEB_ORIGINS` | Las direcciones de la web, separadas por espacios. Puede quedar vacía | `wrangler.toml` |
 
 En este computador salen de `.env.example`. `wrangler.toml` también tiene el límite de peticiones y el

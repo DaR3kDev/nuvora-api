@@ -12,6 +12,8 @@ use crate::infrastructure::database::query::{
 };
 use crate::infrastructure::database::transaction::{Who, mine, owner};
 use crate::infrastructure::database::{Error, Row, Statement};
+use crate::infrastructure::security::cipher::{Cipher, Field, is_sealed};
+use crate::modules::Done;
 
 /// From the newest: the debts, and the payments of all of them.
 pub fn select_all(who: &Who) -> Vec<Statement> {
@@ -46,6 +48,30 @@ pub fn select_all(who: &Who) -> Vec<Statement> {
             .order_by_desc(Paid::Date)
             .order_by_desc(Paid::CreatedAt)),
     ]
+}
+
+/// The places of what is encrypted in the debts of `select_all`.
+pub const SEALED: [(usize, Field); 2] = [(2, Field::DebtPerson), (5, Field::DebtNote)];
+
+/// Encrypts the debts of `select_all` from before they were, unless somebody changed them.
+pub fn seal_plain(who: &Who, debts: &[Row], cipher: &Cipher) -> Done<Vec<Statement>> {
+    let mut statements = vec![];
+    for row in debts {
+        let (person, note) = (row.text(2)?, row.text(5)?);
+        if is_sealed(person) || is_sealed(note) {
+            continue;
+        }
+        let sealed_person = cipher.seal(Field::DebtPerson, person)?;
+        let sealed_note = cipher.seal(Field::DebtNote, note)?;
+        statements.push(ask(Entity::update_many()
+            .col_expr(Column::Person, sealed_person.into())
+            .col_expr(Column::Note, sealed_note.into())
+            .filter(Column::Id.eq(row.text(0)?))
+            .filter(Column::Person.eq(person))
+            .filter(Column::Note.eq(note))
+            .filter(mine(who, Column::UserId))));
+    }
+    Ok(statements)
 }
 
 /// Each debt with its own payments.
@@ -108,6 +134,9 @@ pub const SAVED: [&str; 7] = [
     "note",
 ];
 
+/// The places of what is encrypted in `select_saved`.
+pub const SAVED_SEALED: [(usize, Field); 2] = [(1, Field::DebtPerson), (6, Field::DebtNote)];
+
 /// The one with that id, whoever it belongs to: see `is_repeated`.
 pub fn select_saved(who: &Who, id: &str) -> Statement {
     let columns = [
@@ -127,21 +156,23 @@ pub fn select_saved(who: &Who, id: &str) -> Statement {
 }
 
 /// Everything of it that can change.
-fn written(debt: &Debt) -> [(Column, Expr); 7] {
-    [
+fn written(debt: &Debt, cipher: &Cipher) -> Done<[(Column, Expr); 7]> {
+    let person = cipher.seal(Field::DebtPerson, &debt.person)?;
+    let note = cipher.seal(Field::DebtNote, &debt.note)?;
+    Ok([
         (Column::Kind, debt.kind.into()),
-        (Column::Person, (&debt.person).into()),
+        (Column::Person, person.into()),
         (Column::Amount, debt.amount.into()),
         (Column::AccountId, debt.account_id.clone().into()),
         (Column::Date, (&debt.date).into()),
         (Column::DueDate, debt.due_date.clone().into()),
-        (Column::Note, (&debt.note).into()),
-    ]
+        (Column::Note, note.into()),
+    ])
 }
 
-pub fn insert(who: &Who, id: &str, debt: &Debt) -> Statement {
-    let [kind, person, amount, account, date, due, note] = written(debt);
-    build(&insert_row([
+pub fn insert(who: &Who, id: &str, debt: &Debt, cipher: &Cipher) -> Done<Statement> {
+    let [kind, person, amount, account, date, due, note] = written(debt, cipher)?;
+    Ok(build(&insert_row([
         (Column::Id, id.into()),
         (Column::UserId, owner(who)),
         kind,
@@ -151,17 +182,17 @@ pub fn insert(who: &Who, id: &str, debt: &Debt) -> Statement {
         date,
         due,
         note,
-    ]))
+    ])))
 }
 
-pub fn update(who: &Who, id: &str, debt: &Debt) -> Statement {
-    build(
+pub fn update(who: &Who, id: &str, debt: &Debt, cipher: &Cipher) -> Done<Statement> {
+    Ok(build(
         Entity::update_many()
             .filter(Column::Id.eq(id))
             .filter(mine(who, Column::UserId))
             .into_query()
-            .values(written(debt)),
-    )
+            .values(written(debt, cipher)?),
+    ))
 }
 
 /// Its payments and then the debt, which gives its id if it was there.

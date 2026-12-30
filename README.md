@@ -42,6 +42,8 @@ Todas las rutas están en `/api/docs`, con [Scalar](https://scalar.com), y se pu
 - Las contraseñas nuevas se guardan con Argon2id, y las más usadas, como `12345678`, no se aceptan.
 - Hay un límite de intentos para adivinar una contraseña y otro de 300 peticiones por minuto.
 - La sesión va en una cookie firmada que ninguna página puede leer, y se puede cerrar desde otro dispositivo.
+- El nombre de la persona, con quién tiene deudas, lo que escribe en sus cajitas y desde dónde entra se guardan cifrados,
+  con una clave que no está en la base. Lo demás que se guarda está en [Los datos personales](docs/datos-personales.md).
 - Los registros no guardan contraseñas, direcciones completas ni lo que alguien busca.
 
 ## Usarla en tu computador
@@ -90,6 +92,7 @@ operaciones al azar y hacen muchas peticiones al mismo tiempo.
 
 - [Arquitectura](docs/architecture.md): los módulos, las capas, las reglas del dinero y la configuración.
 - [Migraciones](migrations/README.md): cómo cambian las tablas.
+- [Los datos personales](docs/datos-personales.md): qué se guarda, qué va cifrado y qué hacer antes de publicar.
 
 **Una ruta nueva** lleva su `#[utoipa::path]` en el `presentation.rs` de su módulo y va en la lista de
 `src/documentation/openapi.rs`. De ahí sale la documentación, y `cargo test` falla si no coincide con lo que responde

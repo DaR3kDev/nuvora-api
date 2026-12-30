@@ -3,7 +3,7 @@ use serde_json::{Value as Json, json};
 use super::domain::{History, months_up_to};
 use super::export::{Cell, to_csv};
 use super::infrastructure as store;
-use crate::infrastructure::database::{Database, Value, transaction::Records};
+use crate::infrastructure::database::{Database, Row, Value, transaction::Records};
 use crate::modules::{Done, all};
 use crate::shared::types::month::Month;
 
@@ -37,10 +37,25 @@ pub async fn history<D: Database>(records: &Records<'_, D>, last: Month) -> Done
     Ok(History::new(months, totals))
 }
 
+/// What was encrypted goes in the note. The one of a debt says first with whom it is.
+fn join_opened(row: &mut Row) {
+    let opened = row.0.split_off(9);
+    let texts = opened.into_iter().filter_map(|value| match value {
+        Value::Text(text) if !text.is_empty() => Some(text),
+        _ => None,
+    });
+    let texts: Vec<_> = texts.collect();
+    if !texts.is_empty() {
+        row.0[8] = Value::Text(texts.join(", "));
+    }
+}
+
 /// Everything the user recorded, and how much it is.
 pub async fn export<D: Database>(records: &Records<'_, D>) -> Done<(usize, String)> {
     let query = store::select_everything(&records.who);
-    let answers = records.run(vec![query]).await?;
+    let mut answers = records.run(vec![query]).await?;
+    records.cipher.open_rows(&mut answers[0], &store::SEALED)?;
+    answers[0].iter_mut().for_each(join_opened);
     let rows = answers[0].iter().map(|row| {
         let cells = row.0.iter().map(|value| match value {
             Value::Integer(number) => Cell::Number(*number),

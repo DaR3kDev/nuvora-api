@@ -10,7 +10,7 @@ use super::{Context, router};
 use crate::config::environment;
 use crate::infrastructure::database::{cloudflare::Turso, turso};
 use crate::infrastructure::observability;
-use crate::infrastructure::security::{limiter::Requests, password_object::Apart};
+use crate::infrastructure::security::{cipher::Cipher, limiter::Requests, password_object::Apart};
 use crate::shared::Failure;
 
 fn context(env: &Env) -> Result<Context<Turso>, Failure> {
@@ -22,6 +22,7 @@ fn context(env: &Env) -> Result<Context<Turso>, Failure> {
             token: settings.database_token,
         },
         deriver: Rc::new(Apart(env.durable_object("PASSWORDS").map_err(broken)?)),
+        cipher: Cipher::new(&settings.data_key)?,
         limiter: Rc::new(Requests(env.rate_limiter("REQUESTS").ok())),
         secret: settings.secret,
         web: settings.web,

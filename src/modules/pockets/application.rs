@@ -7,14 +7,21 @@ use crate::modules::accounts::open;
 use crate::modules::{Done, all, is_repeated};
 
 pub async fn list<D: Database>(records: &Records<'_, D>) -> Done<Value> {
-    let query = store::select_all(&records.who);
-    Ok(all(&records.run(vec![query]).await?[0], &store::NAMES))
+    let (who, cipher) = (&records.who, records.cipher);
+    let mut answers = records.run(vec![store::select_all(who)]).await?;
+    let plain = store::seal_descriptions(who, &answers[0], cipher)?;
+    if !plain.is_empty() {
+        records.run(plain).await?;
+    }
+    cipher.open_rows(&mut answers[0], &store::SEALED)?;
+    Ok(all(&answers[0], &store::NAMES))
 }
 
 pub async fn get<D: Database>(records: &Records<'_, D>, id: &str) -> Done<Value> {
-    let answers = records
+    let mut answers = records
         .run(vec![store::select_one(&records.who, id)])
         .await?;
+    records.cipher.open_rows(&mut answers[0], &store::SEALED)?;
     let row = answers[0].first().ok_or(PocketError::NotFound)?;
     Ok(row.json(&store::NAMES))
 }
@@ -23,13 +30,16 @@ pub async fn create<D: Database>(records: &Records<'_, D>, id: &str, pocket: &Po
     records
         .change(async |change| {
             let who = change.who;
-            let answers = change
+            let mut answers = change
                 .read(vec![
                     store::select_saved(who, id),
                     open::select(who, Some(&pocket.account_id), None),
                     store::select_percents(who, id, Some(&pocket.account_id)),
                 ])
                 .await?;
+            records
+                .cipher
+                .open_rows(&mut answers[0], &store::SAVED_SEALED)?;
             if is_repeated(&answers[0], &store::SAVED, pocket, PocketError::NotFound)? {
                 return Ok(());
             }
@@ -38,7 +48,7 @@ pub async fn create<D: Database>(records: &Records<'_, D>, id: &str, pocket: &Po
                 return Err(PocketError::OnCard.into());
             }
             check_percent(&store::read_percents(&answers[2])?, pocket.income_percent)?;
-            change.write(store::insert(who, id, pocket));
+            change.write(store::insert(who, id, pocket, records.cipher)?);
             Ok(())
         })
         .await
@@ -61,7 +71,7 @@ pub async fn update<D: Database>(records: &Records<'_, D>, id: &str, pocket: &Po
             if is_open(&current.status) {
                 check_percent(&store::read_percents(&answers[1])?, pocket.income_percent)?;
             }
-            change.write(store::update(who, id, pocket));
+            change.write(store::update(who, id, pocket, records.cipher)?);
             Ok(())
         })
         .await
@@ -108,8 +118,8 @@ pub async fn remove<D: Database>(records: &Records<'_, D>, id: &str) -> Done<()>
 }
 
 pub async fn movements<D: Database>(records: &Records<'_, D>, id: &str) -> Done<Value> {
-    let who = &records.who;
-    let answers = records
+    let (who, cipher) = (&records.who, records.cipher);
+    let mut answers = records
         .run(vec![
             store::select_exists(who, id),
             store::select_movements(who, id),
@@ -118,6 +128,11 @@ pub async fn movements<D: Database>(records: &Records<'_, D>, id: &str) -> Done<
     if answers[0].is_empty() {
         return Err(PocketError::NotFound.into());
     }
+    let plain = store::seal_notes(who, &answers[1], cipher)?;
+    if !plain.is_empty() {
+        records.run(plain).await?;
+    }
+    cipher.open_rows(&mut answers[1], &store::MOVEMENT_SEALED)?;
     Ok(all(&answers[1], &store::MOVEMENT_NAMES))
 }
 
@@ -130,13 +145,16 @@ pub async fn move_money<D: Database>(
     records
         .change(async |change| {
             let who = change.who;
-            let answers = change
+            let mut answers = change
                 .read(vec![
                     store::select_saved_movement(who, id),
                     store::select_funds(who, movement.from_pocket_id.as_ref()),
                     store::select_funds(who, movement.to_pocket_id.as_ref()),
                 ])
                 .await?;
+            records
+                .cipher
+                .open_rows(&mut answers[0], &store::SAVED_MOVEMENT_SEALED)?;
             let missing = PocketError::NotFound;
             if is_repeated(&answers[0], &store::SAVED_MOVEMENT, movement, missing)? {
                 return Ok(());
@@ -144,7 +162,7 @@ pub async fn move_money<D: Database>(
             let from = store::read_funds(&answers[1])?;
             let to = store::read_funds(&answers[2])?;
             movement.check(from.as_ref(), to.as_ref())?;
-            change.write(store::insert_movement(who, id, movement));
+            change.write(store::insert_movement(who, id, movement, records.cipher)?);
             Ok(())
         })
         .await

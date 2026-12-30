@@ -15,9 +15,10 @@ type Streams = Mutex<HashMap<String, (Connection, Instant)>>;
 /// Like Turso, which undoes the ones that nobody ends. Otherwise nobody else could write again.
 const FORGOTTEN: Duration = Duration::from_secs(5);
 
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     include_str!("../migrations/0001_initial_schema.sql"),
     include_str!("../migrations/0002_without_email.sql"),
+    include_str!("../migrations/0003_less_personal_data.sql"),
 ];
 
 /// Runs the migrations that the file does not have yet. It remembers how many in `user_version`.

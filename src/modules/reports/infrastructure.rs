@@ -8,9 +8,10 @@ use super::domain::{MONTHS, Total};
 use crate::infrastructure::database::entities::{
     accounts, categories, debt_payments, debts, pocket_movements, pockets, transactions, transfers,
 };
-use crate::infrastructure::database::query::{ask, build, case, joined, of, or_zero};
+use crate::infrastructure::database::query::{ask, build, case, of, or_zero};
 use crate::infrastructure::database::transaction::{Who, mine};
 use crate::infrastructure::database::{Error, Row, Statement};
+use crate::infrastructure::security::cipher::Field;
 use crate::modules::accounts::balances::{account_balance, account_reserved};
 
 fn recorded(who: &Who, first: &str, last: &str) -> Select<transactions::Entity> {
@@ -77,8 +78,8 @@ pub fn read_total(row: &Row) -> Result<Total, Error> {
     })
 }
 
-/// The columns of `export::TITLES`, and when it was recorded.
-const EVERYTHING: [&str; 10] = [
+/// The columns of `export::TITLES`, what is encrypted, and when it was recorded.
+const EVERYTHING: [&str; 13] = [
     "date",
     "type",
     "amount",
@@ -88,11 +89,14 @@ const EVERYTHING: [&str; 10] = [
     "pocket",
     "to_pocket",
     "note",
+    "person",
+    "debt_note",
+    "pocket_note",
     "created_at",
 ];
 
 /// One kind of record, with those columns.
-fn kind<E: EntityTrait>(query: Select<E>, values: [Expr; 10]) -> SelectStatement {
+fn kind<E: EntityTrait>(query: Select<E>, values: [Expr; 13]) -> SelectStatement {
     let named = EVERYTHING.into_iter().zip(values);
     named
         .fold(query, |query, (name, value)| query.expr_as(value, name))
@@ -116,6 +120,9 @@ fn movements(who: &Who) -> SelectStatement {
         Expr::null(),
         Expr::null(),
         Column::Note.into_expr(),
+        Expr::null(),
+        Expr::null(),
+        Expr::null(),
         Column::CreatedAt.into_expr(),
     ];
     kind(query, values)
@@ -138,6 +145,9 @@ fn between_accounts(who: &Who) -> SelectStatement {
         Expr::null(),
         Expr::null(),
         Column::Note.into_expr(),
+        Expr::null(),
+        Expr::null(),
+        Expr::null(),
         Column::CreatedAt.into_expr(),
     ];
     kind(query, values)
@@ -168,6 +178,9 @@ fn in_pockets(who: &Who) -> SelectStatement {
             receiver(),
             Expr::null(),
         ),
+        Expr::null(),
+        Expr::null(),
+        Expr::null(),
         Column::Note.into_expr(),
         Column::CreatedAt.into_expr(),
     ];
@@ -180,8 +193,6 @@ fn borrowed(who: &Who) -> SelectStatement {
         .select_only()
         .join(JoinType::LeftJoin, Relation::Account.def())
         .filter(mine(who, Column::UserId));
-    let note = Column::Note.into_expr();
-    let note = case(Column::Note.eq(""), "", joined([Expr::val(", "), note]));
     let values = [
         Column::Date.into_expr(),
         case(
@@ -195,7 +206,10 @@ fn borrowed(who: &Who) -> SelectStatement {
         Expr::null(),
         Expr::null(),
         Expr::null(),
-        joined([Column::Person.into_expr(), note]),
+        Expr::null(),
+        Column::Person.into_expr(),
+        Column::Note.into_expr(),
+        Expr::null(),
         Column::CreatedAt.into_expr(),
     ];
     kind(query, values)
@@ -221,13 +235,24 @@ fn paid(who: &Who) -> SelectStatement {
         Expr::null(),
         Expr::null(),
         Expr::null(),
+        Expr::null(),
         debts::Column::Person.into_expr(),
+        Expr::null(),
+        Expr::null(),
         Column::CreatedAt.into_expr(),
     ];
     kind(query, values)
 }
 
-/// Everything the user recorded, from the newest, with the columns of `export::TITLES`.
+/// The places of what is encrypted in `select_everything`.
+pub const SEALED: [(usize, Field); 3] = [
+    (9, Field::DebtPerson),
+    (10, Field::DebtNote),
+    (11, Field::PocketNote),
+];
+
+/// Everything the user recorded, from the newest, with the columns of `export::TITLES`. What is
+/// encrypted goes after them, because it has to be opened before joining it.
 pub fn select_everything(who: &Who) -> Statement {
     let others = [between_accounts, in_pockets, borrowed, paid];
     let all = movements(who)
@@ -235,7 +260,7 @@ pub fn select_everything(who: &Who) -> Statement {
         .take();
     build(
         Query::select()
-            .columns(EVERYTHING.into_iter().take(9))
+            .columns(EVERYTHING.into_iter().take(12))
             .from_subquery(all, "everything")
             .order_by("date", Order::Desc)
             .order_by("created_at", Order::Desc),

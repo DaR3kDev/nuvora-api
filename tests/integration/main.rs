@@ -11,6 +11,7 @@ mod isolation;
 mod layers;
 mod limits;
 mod migrations;
+mod personal_data;
 mod plans;
 mod pockets;
 mod queries;

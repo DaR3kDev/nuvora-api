@@ -13,6 +13,8 @@ command = "worker-build --release"
 
 [observability]
 enabled = true
+# What the person searches goes there: "?text=...".
+redact_query_string = true
 
 # Each one would have the whole address, with what the person searches. The errors are still there.
 [observability.logs]

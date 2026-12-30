@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use send_wrapper::SendWrapper;
 
+use crate::infrastructure::security::cipher::Cipher;
 use crate::infrastructure::security::limiter::Limiter;
 use crate::infrastructure::security::password::Deriver;
 
@@ -10,6 +11,8 @@ use crate::infrastructure::security::password::Deriver;
 pub struct Context<D> {
     pub db: D,
     pub deriver: Rc<dyn Deriver>,
+    /// Opens the personal data. With another key, nobody can read what is already saved.
+    pub cipher: Cipher,
     pub limiter: Rc<dyn Limiter>,
     /// Signs the sessions. With another one, everybody has to sign in again.
     pub secret: String,

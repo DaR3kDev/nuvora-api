@@ -11,6 +11,8 @@ use crate::infrastructure::database::entities::{
 use crate::infrastructure::database::query::{ask, build};
 use crate::infrastructure::database::transaction::{Who, owner};
 use crate::infrastructure::database::{Error, Row, Statement};
+use crate::infrastructure::security::cipher::{Cipher, Field, is_sealed};
+use crate::modules::Done;
 
 /// The columns that `read` expects, in its order.
 pub const COLUMNS: [Column; 7] = [
@@ -23,16 +25,31 @@ pub const COLUMNS: [Column; 7] = [
     Column::UpdatedAt,
 ];
 
-pub fn read(row: &Row) -> Result<User, Error> {
+pub fn read(row: &Row, cipher: &Cipher) -> Done<User> {
     Ok(User {
         id: row.text(0)?.into(),
-        name: row.text(1)?.into(),
+        name: cipher.open(Field::UserName, row.text(1)?)?,
         username: row.maybe_text(2)?.map(Into::into),
         image: row.maybe_text(3)?.map(Into::into),
         month_start: row.integer(4)?,
         created_at: row.integer(5)?,
         updated_at: row.integer(6)?,
     })
+}
+
+/// The name as it is saved, when it is from before they were encrypted.
+pub fn plain_name(row: &Row) -> Result<Option<&str>, Error> {
+    let name = row.text(1)?;
+    Ok((!is_sealed(name)).then_some(name))
+}
+
+/// Only if nobody changed it in the meantime.
+pub fn seal_name(user_id: &str, plain: &str, cipher: &Cipher) -> Done<Statement> {
+    let sealed = cipher.seal(Field::UserName, plain)?;
+    Ok(ask(Entity::update_many()
+        .col_expr(Column::Name, sealed.into())
+        .filter(Column::Id.eq(user_id))
+        .filter(Column::Name.eq(plain))))
 }
 
 /// The hash of the password of whoever has that session.
@@ -62,10 +79,12 @@ pub fn select_confirmed(who: &Who, hash: &str) -> Statement {
 }
 
 /// Gives their id, or nothing if the session had ended.
-pub fn update(who: &Who, changes: &Changes) -> Statement {
+pub fn update(who: &Who, changes: &Changes, cipher: &Cipher) -> Done<Statement> {
+    let name = changes.name.as_deref();
+    let name = name.map(|name| cipher.seal(Field::UserName, name));
     // What was not sent stays as it was.
     let sent: [(Column, Option<Expr>); 4] = [
-        (Column::Name, changes.name.as_ref().map(Expr::val)),
+        (Column::Name, name.transpose()?.map(Expr::val)),
         (
             Column::Username,
             changes
@@ -84,7 +103,7 @@ pub fn update(who: &Who, changes: &Changes) -> Statement {
             query = query.col_expr(column, value);
         }
     }
-    build(query.into_query().returning_col(Column::Id))
+    Ok(build(query.into_query().returning_col(Column::Id)))
 }
 
 pub fn save_password(user_id: &str, hash: &str, now: i64) -> Statement {

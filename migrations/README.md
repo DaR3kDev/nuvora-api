@@ -6,6 +6,7 @@ Se corren en orden. Las pruebas usan las mismas, y `local_db` le corre a su arch
 |---|---|
 | `0001_initial_schema.sql` | Crea todas las tablas. **No la ejecutes en la base real:** ya las tiene |
 | `0002_without_email.sql` | Quita el correo de los usuarios |
+| `0003_less_personal_data.sql` | Borra los códigos de la versión 2, que podían tener correos, y agrega un índice para olvidar las sesiones terminadas. **No se puede deshacer.** Va después de `0002` |
 
 Un cambio en una tabla también se escribe en `src/infrastructure/database/entities/`.
 
