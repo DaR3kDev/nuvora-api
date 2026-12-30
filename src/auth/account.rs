@@ -46,7 +46,7 @@ pub async fn confirm<D: Database>(
         "CREDENTIAL_ACCOUNT_NOT_FOUND",
         "Credential account not found",
     ))?;
-    if password::is_right(hash.text(0)?, password)? {
+    if password::is_right(context.deriver, hash.text(0)?, password).await? {
         Ok(owner)
     } else {
         Err(Failure::code(400, "INVALID_PASSWORD", "Invalid password"))
@@ -157,7 +157,7 @@ pub async fn change_password<D: Database>(
     let (_, user) = confirm(request, context, &input.current_password).await?;
     let mut statements = vec![save_password(
         &user.id,
-        &password::hash(&input.new_password)?,
+        &password::hash(context.deriver, &input.new_password).await?,
         context.now,
     )];
     if !input.revoke_other_sessions {

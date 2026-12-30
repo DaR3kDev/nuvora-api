@@ -159,15 +159,14 @@ async fn sign_in<D: Database>(
 
     let Some(row) = next().into_iter().next() else {
         // It takes the same as a wrong password, so the time does not tell who has an account.
-        password::hash(attempt.password)?;
+        password::hash(context.deriver, attempt.password).await?;
         return Err(wrong);
     };
-    if !row
-        .maybe_text(COLUMNS)?
-        .map(|hash| password::is_right(hash, attempt.password))
-        .transpose()?
-        .unwrap_or(false)
-    {
+    let is_right = match row.maybe_text(COLUMNS)? {
+        Some(hash) => password::is_right(context.deriver, hash, attempt.password).await?,
+        None => false,
+    };
+    if !is_right {
         return Err(wrong);
     }
     let user = User::read(&row)?;

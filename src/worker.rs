@@ -3,6 +3,7 @@ use worker::{Date, Env, Fetch, Headers, Method, RequestInit, event, wasm_bindgen
 
 use crate::db::{Database, Error, Row, Statement};
 use crate::http::{Failure, Request, Response};
+use crate::passwords::Apart;
 use crate::turso::Stream;
 use crate::{Context, handle, turso};
 
@@ -101,11 +102,13 @@ async fn fetch(
                 endpoint: turso::endpoint(&env.secret("TURSO_DATABASE_URL")?.to_string()),
                 token: env.secret("TURSO_AUTH_TOKEN")?.to_string(),
             };
+            let deriver = Apart(env.durable_object("PASSWORDS")?);
             let secret = env.secret("AUTH_SECRET")?.to_string();
             handle(
                 &request,
                 &Context {
                     db: &db,
+                    deriver: &deriver,
                     secret: &secret,
                     now: Date::now().as_millis() as i64,
                 },

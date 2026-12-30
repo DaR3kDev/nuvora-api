@@ -16,7 +16,9 @@ mod user;
 
 pub use account::{change_password, delete_user, update_user};
 pub use cookie::read as token_of;
-pub use password::hex;
+#[cfg(target_arch = "wasm32")]
+pub use password::{Derived, derive};
+pub use password::{Deriver, Here, hex};
 pub use recovery::{new_recovery_code, recover};
 pub use session::{session, sign_out};
 pub use sign_in::{sign_in_with_email, sign_in_with_username};

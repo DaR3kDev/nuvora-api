@@ -99,7 +99,7 @@ pub async fn sign_up<D: Database>(
         sql!(
             "INSERT INTO auth_credentials (id, user_id, account_id, provider_id, password, created_at, updated_at)
              VALUES (?1, ?2, ?2, 'credential', ?3, ?4, ?4)",
-            &random::id()?, &user.id, &password::hash(&input.password)?, now
+            &random::id()?, &user.id, &password::hash(context.deriver, &input.password).await?, now
         ),
         session.insert(),
     ];

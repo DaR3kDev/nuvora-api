@@ -151,7 +151,7 @@ pub async fn recover<D: Database>(
                    AND EXISTS (SELECT 1 FROM auth_recovery_codes WHERE user_id = ?1 AND hash = ?2)",
                 user_id,
                 &next,
-                &password::hash(&input.password)?,
+                &password::hash(context.deriver, &input.password).await?,
                 now
             ),
             session.insert(),

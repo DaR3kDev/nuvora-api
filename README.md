@@ -11,7 +11,8 @@ tablas, contraseñas y sesiones, así que los dos pueden trabajar a la vez.
 - `src/caller.rs`: quién pregunta. Cada consulta solo ve los datos de su dueño.
 - `src/rules`: reglas del dinero y las fechas, iguales a las de `rust/rules` en la app.
 - `src/turso.rs`: cómo se le pregunta a la base de datos.
-- `src/worker.rs`: lo único que sabe que corre en Cloudflare.
+- `src/worker.rs`: recibe las peticiones de Cloudflare.
+- `src/passwords.rs`: calcula las contraseñas aparte, en un Durable Object, porque es lo más pesado.
 - `tools/prueba.mjs`: publica el servidor de prueba y mide cómo responde.
 - `examples/local_db.rs`: una base de datos de este computador que responde como Turso.
 

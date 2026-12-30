@@ -9,6 +9,18 @@ command = "worker-build --release"
 [observability]
 enabled = true
 
+[[durable_objects.bindings]]
+name = "PASSWORDS"
+class_name = "Passwords"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Passwords"]
+
 # To try it in Cloudflare with a database without real people: tools/prueba.mjs
 [env.prueba]
 name = "nuvora-api-prueba"
+
+[[env.prueba.durable_objects.bindings]]
+name = "PASSWORDS"
+class_name = "Passwords"

@@ -6,7 +6,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const ROOT = new URL('../', import.meta.url);
 const KEYS = new URL('.dev.vars.prueba', ROOT);
-const REAL_KEYS = new URL('.dev.vars', ROOT);
+/** The ones of the app, which has the real database. */
+const REAL_KEYS = new URL('../nuvora/.env', ROOT);
 const WRANGLER = 'npx --yes wrangler@4';
 
 function stop(message) {
@@ -29,12 +30,14 @@ function testKeys() {
   if (!keys.TURSO_DATABASE_URL || !keys.AUTH_SECRET || (!keys.TURSO_AUTH_TOKEN && !local)) {
     stop('Faltan claves en .dev.vars.prueba.');
   }
-  if (existsSync(REAL_KEYS) && !local) {
+  if (!local && !host(keys.TURSO_DATABASE_URL).includes('prueba')) {
+    stop('El nombre de la base debe decir "prueba", para no confundirla con la real.');
+  }
+  if (existsSync(REAL_KEYS)) {
     const real = readKeys(REAL_KEYS);
     if (host(real.TURSO_DATABASE_URL) === host(keys.TURSO_DATABASE_URL)) {
-      stop('Esa es la base de datos de .dev.vars. Crea otra en Turso, solo para la prueba.');
+      stop('Esa es la base de datos de la aplicación. Crea otra en Turso, solo para la prueba.');
     }
-    if (real.AUTH_SECRET === keys.AUTH_SECRET) stop('Usa otro AUTH_SECRET para la prueba.');
   }
   return keys;
 }
@@ -131,7 +134,9 @@ async function watchCost() {
     return text.split(/\r?\n(?=\{)/).flatMap((one) => {
       try {
         const { cpuTime, outcome, event } = JSON.parse(one);
-        return [{ cpuTime, outcome, path: new URL(event.request.url).pathname }];
+        const { hostname, pathname } = new URL(event.request.url);
+        // The slow part of the passwords runs apart, with this made-up address.
+        return [{ cpuTime, outcome, path: hostname === 'passwords' ? 'passwords' : pathname }];
       } catch {
         return [];
       }
@@ -220,9 +225,12 @@ async function check(address) {
   }
   const costs = await finish();
   const slow = /^\/api\/auth\/(sign-(up|in)|delete-user)/;
+  const apart = costs.filter((one) => one.path === 'passwords');
+  const direct = costs.filter((one) => one.path !== 'passwords');
   for (const [name, some] of [
-    ['con contraseña', costs.filter((one) => slow.test(one.path))],
-    ['las demás', costs.filter((one) => !slow.test(one.path))],
+    ['peticiones con contraseña', direct.filter((one) => slow.test(one.path))],
+    ['cálculo de la contraseña, aparte', apart],
+    ['las demás', direct.filter((one) => !slow.test(one.path))],
   ]) {
     const times = some.map((one) => one.cpuTime).filter(Number.isFinite);
     const over = some.filter((one) => one.outcome !== 'ok').length;
