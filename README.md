@@ -54,3 +54,6 @@ node tools/prueba.mjs revisar https://nuvora-api-prueba.tu-nombre.workers.dev
 ```
 
 `revisar` crea un usuario, lo usa, mide lo que tarda y lo borra.
+
+Para que se publique sola con cada cambio de `main`, conecta el repositorio en Cloudflare desde
+`nuvora-api-prueba`, en Settings, Builds. El comando para publicar es `bash tools/publicar.sh`.
