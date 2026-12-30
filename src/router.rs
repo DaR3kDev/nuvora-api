@@ -5,7 +5,11 @@ use crate::auth::{self, devices};
 use crate::caller::Caller;
 use crate::db::Database;
 use crate::http::{Failure, Request, Response};
-use crate::records::{accounts, categories, debts, pockets, recurring, transactions, transfers};
+use crate::records::{
+    accounts, budgets, categories, debts, import, pockets, recurring, salary_plan, streak,
+    transactions, transfers,
+};
+use crate::reports::{export, history, salary_month, summary};
 
 /// How the app says that it is not a browser. No page can use it as its own address.
 const APP: &str = "nuvora://";
@@ -105,6 +109,19 @@ async fn records_route<D: Database>(
         ("GET", ["recurring", id]) => recurring::get(who, id).await,
         ("PUT", ["recurring", id]) => recurring::update(who, id).await,
         ("DELETE", ["recurring", id]) => recurring::remove(who, id).await,
+        ("GET", ["budgets"]) => budgets::list(who).await,
+        ("PUT", ["budgets", id]) => budgets::save(who, id).await,
+        ("DELETE", ["budgets", id]) => budgets::remove(who, id).await,
+        ("GET", ["salary-plan"]) => salary_month::get(who).await,
+        ("PUT", ["salary-plan"]) => salary_plan::save(who).await,
+        ("DELETE", ["salary-plan"]) => salary_plan::remove(who).await,
+        ("GET", ["streak"]) => streak::get(who).await,
+        ("POST", ["streak"]) => streak::mark_quiet(who).await,
+        ("GET", ["summary"]) => summary::get(who).await,
+        ("GET", ["history"]) => history::get(who).await,
+        ("GET", ["export"]) => export::get(who).await,
+        ("POST", ["import"]) => import::add(who).await,
+        ("POST", ["import", "undo"]) => import::undo(who).await,
         _ => Err(NOT_FOUND),
     };
     answer.map(|body| Response::ok(&body))

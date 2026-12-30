@@ -7,6 +7,7 @@ pub mod db;
 mod fields;
 pub mod http;
 mod records;
+mod reports;
 mod router;
 mod rules;
 mod time;

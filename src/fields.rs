@@ -33,6 +33,8 @@ const AMOUNT: Whole = Whole {
     large: "El valor es demasiado grande.",
 };
 
+pub const NOT_A_DAY: &str = "Escribe la fecha como AAAA-MM-DD, por ejemplo 2026-01-31.";
+
 pub struct Fields(Map<String, Value>);
 
 impl Fields {
@@ -53,10 +55,35 @@ impl Fields {
     /// The id the client chose for a new record. Sending the same request twice carries the same
     /// one, so the second finds the record already there instead of repeating the operation.
     pub fn new_id(&self) -> Checked<String> {
-        match self.0.get("id").and_then(Value::as_str) {
+        self.uuid("id", "Falta el identificador de la operación.")
+    }
+
+    pub fn uuid(&self, key: &str, missing: &'static str) -> Checked<String> {
+        match self.0.get(key).and_then(Value::as_str) {
             Some(id) if is_uuid(id) => Ok(id.into()),
-            _ => wrong("Falta el identificador de la operación."),
+            _ => wrong(missing),
         }
+    }
+
+    /// Of other forms, each with its own fields.
+    pub fn list(&self, key: &str, missing: &'static str) -> Checked<Vec<Self>> {
+        let list = self.0.get(key).and_then(Value::as_array);
+        list.filter(|list| !list.is_empty())
+            .and_then(|list| {
+                let forms = list.iter().map(|one| one.as_object().cloned().map(Self));
+                forms.collect()
+            })
+            .ok_or(Failure::said(400, missing))
+    }
+
+    pub fn texts(&self, key: &str, missing: &'static str) -> Checked<Vec<String>> {
+        let list = self.0.get(key).and_then(Value::as_array);
+        list.and_then(|list| {
+            list.iter()
+                .map(|one| one.as_str().map(Into::into))
+                .collect()
+        })
+        .ok_or(Failure::said(400, missing))
     }
 
     /// `missing` says what to write.
@@ -183,11 +210,7 @@ impl Fields {
 
     /// Of a movement.
     pub fn date(&self) -> Checked<String> {
-        self.day(
-            "date",
-            "Escribe la fecha.",
-            "Escribe la fecha como AAAA-MM-DD, por ejemplo 2026-01-31.",
-        )
+        self.day("date", "Escribe la fecha.", NOT_A_DAY)
     }
 
     pub fn yes_or_no(&self, key: &str) -> Checked<bool> {

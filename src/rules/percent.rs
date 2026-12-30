@@ -37,3 +37,16 @@ pub fn to_json<S: Serializer>(percent: &f64, to: S) -> Result<S::Ok, S::Error> {
         to.serialize_f64(*percent)
     }
 }
+
+/// Whole pesos for each percentage, in order. When they add up to 100, the last one takes what
+/// rounding leaves over, so the amounts add up to `total`.
+pub fn split_salary(total: i64, percents: &[f64]) -> Vec<i64> {
+    let mut amounts: Vec<i64> = percents.iter().map(|one| share_of(total, *one)).collect();
+    let shared: i64 = amounts.iter().sum();
+    if percents.iter().copied().map(to_hundredths).sum::<i64>() == 10_000
+        && let Some(last) = amounts.last_mut()
+    {
+        *last += total - shared;
+    }
+    amounts
+}

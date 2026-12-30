@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::balances::{account_balance, account_reserved};
 use super::search::Search;
-use super::{all, asked_month, done, open_accounts, saved};
+use super::{all, done, open_accounts, saved};
 use crate::caller::{Answer, Caller, Who};
 use crate::db::{Database, Row, Statement};
 use crate::fields::{Fields, check_same};
@@ -85,7 +85,7 @@ macro_rules! select {
 const NEWEST_FIRST: &str = " ORDER BY t.date DESC, t.created_at DESC";
 
 pub async fn list<D: Database>(caller: &Caller<'_, D>) -> Answer {
-    let [first, last] = asked_month(caller)?;
+    let [first, last] = caller.month()?.range();
     let mut query = mine!(
         caller.who,
         [select!(), " AND t.date BETWEEN ?3 AND ?4"],

@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::day::{Day, digits, last_day};
 
 /// Written YYYY-MM, and YYYY-MM~DD for who starts it on another day, such as payday.
@@ -28,7 +30,7 @@ impl Month {
         })
     }
 
-    fn shift(self, months: i64) -> Self {
+    pub fn shift(self, months: i64) -> Self {
         let all = self.year * 12 + self.number - 1 + months;
         Self {
             year: all.div_euclid(12),
@@ -61,5 +63,15 @@ impl Month {
             self.first_day().write(),
             self.shift(1).first_day().before().write(),
         ]
+    }
+}
+
+impl fmt::Display for Month {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(to, "{:04}-{:02}", self.year, self.number)?;
+        if self.start > 1 {
+            write!(to, "~{:02}", self.start)?;
+        }
+        Ok(())
     }
 }

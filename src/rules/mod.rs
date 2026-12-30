@@ -18,6 +18,11 @@ pub fn bogota_day(now: i64, offset: i64) -> String {
     crate::time::iso(now + (offset * 24 - 5) * HOUR)[..10].into()
 }
 
+/// `day` when it cannot be read.
+pub fn days_before(day: &str, days: i64) -> String {
+    day::Day::read(day).map_or_else(|| day.into(), |one| one.minus(days).write())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -39,6 +44,14 @@ mod tests {
                     "nextDay" => json!(card::next_day(number(0), text(1))),
                     "formatPercent" => json!(percent::format_percent(input[0].as_f64().unwrap())),
                     "nextDate" => json!(repeat::next_date(text(0), text(1), text(2))),
+                    "shiftMonth" => {
+                        let month = month::Month::read(text(0)).unwrap();
+                        json!(month.shift(number(1)).to_string())
+                    }
+                    "splitSalary" => {
+                        let percents: Vec<f64> = serde_json::from_value(input[1].clone()).unwrap();
+                        json!(percent::split_salary(number(0), &percents))
+                    }
                     "isDay" => json!(is_day(text(0))),
                     "isMonth" => json!(month::Month::read(text(0)).is_some()),
                     "cardStatus" => {

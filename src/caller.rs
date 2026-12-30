@@ -6,6 +6,7 @@ use crate::Context;
 use crate::auth::token_of;
 use crate::db::{Database, Row, Statement};
 use crate::http::{Failure, Request};
+use crate::rules::month::Month;
 use crate::sql;
 
 /// The session of a request, before knowing whether it is still open.
@@ -66,6 +67,14 @@ impl<'a, D: Database> Caller<'a, D> {
             request,
             db: context.db,
         })
+    }
+
+    /// The one in the address.
+    pub fn month(&self) -> Result<Month, Failure> {
+        self.request
+            .asked("month")
+            .and_then(|month| Month::read(&month))
+            .ok_or(Failure::said(400, "Usa el formato AAAA-MM para el mes."))
     }
 
     /// Everything in one trip: all of it or nothing. What it writes has to depend on `owner!`,

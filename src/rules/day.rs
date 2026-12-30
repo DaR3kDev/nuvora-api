@@ -66,6 +66,17 @@ impl Day {
         }
     }
 
+    pub fn minus(mut self, mut days: i64) -> Self {
+        while days >= self.day {
+            days -= self.day;
+            self = Self::in_month(self.year, self.month - 1, 31);
+        }
+        Self {
+            day: self.day - days,
+            ..self
+        }
+    }
+
     pub fn write(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
