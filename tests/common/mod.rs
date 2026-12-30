@@ -4,20 +4,48 @@
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::pin::Pin;
+use std::rc::Rc;
 
+use axum::body::{Body, to_bytes};
+use axum::http::Request;
 use futures_executor::block_on;
-use nuvora_api::db::{Database, Error, Row, Statement, Value};
-use nuvora_api::http::{Request, Response};
-use nuvora_api::{Context, handle};
+use nuvora_api::database::{Database, Error, Row, Statement, Value};
+use nuvora_api::{Context, Here, Limiter, router};
 use rusqlite::{Connection, types::Value as Sql};
 use serde_json::{Value as Json, json};
+use tower::ServiceExt;
 
 pub const START: i64 = 1_767_000_000_000;
 pub const MINUTE: i64 = 60_000;
 pub const DAY: i64 = 24 * 60 * MINUTE;
 pub const PASSWORD: &str = "caballo-verde-9";
 
-pub struct Memory(pub RefCell<Connection>);
+#[derive(Clone)]
+pub struct Memory(pub Rc<RefCell<Connection>>);
+
+/// How many requests each one has made.
+pub struct Counter {
+    pub max: Cell<usize>,
+    pub seen: RefCell<HashMap<String, usize>>,
+}
+
+impl Limiter for Counter {
+    fn allows(&self, sender: String) -> Pin<Box<dyn Future<Output = bool> + '_>> {
+        let mut seen = self.seen.borrow_mut();
+        let count = seen.entry(sender).or_default();
+        *count += 1;
+        let is_allowed = *count <= self.max.get();
+        Box::pin(async move { is_allowed })
+    }
+}
+
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
 
 impl Database for Memory {
     /// Whether the transaction has begun.
@@ -81,61 +109,106 @@ pub fn execute(db: &Connection, Statement { sql, values }: Statement) -> Result<
 }
 
 pub fn fail(error: rusqlite::Error) -> Error {
-    Error(error.to_string())
+    Error::Refused(error.to_string())
 }
+
+pub const MIGRATIONS: [&str; 2] = [
+    include_str!("../../migrations/0001_initial_schema.sql"),
+    include_str!("../../migrations/0002_without_email.sql"),
+];
 
 /// A server and whoever talks to it.
 pub struct Server {
     pub db: Memory,
     pub now: Cell<i64>,
     pub address: RefCell<String>,
+    pub agent: RefCell<String>,
+    pub counter: Rc<Counter>,
+    pub web: RefCell<Vec<String>>,
 }
 
 impl Server {
     pub fn new() -> Self {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../schema.sql")).unwrap();
+        for migration in MIGRATIONS {
+            db.execute_batch(migration).unwrap();
+        }
+        Self::over(db)
+    }
+
+    /// Another copy of the server, over a database that already has its tables.
+    pub fn over(db: Connection) -> Self {
         db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
         Self {
-            db: Memory(RefCell::new(db)),
+            db: Memory(Rc::new(RefCell::new(db))),
             now: Cell::new(START),
             address: RefCell::new("203.0.113.7".into()),
+            agent: RefCell::new("okhttp/5".into()),
+            counter: Rc::new(Counter {
+                max: Cell::new(usize::MAX),
+                seen: RefCell::default(),
+            }),
+            web: RefCell::default(),
         }
     }
 
     pub fn send(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Response {
-        let mut all = vec![
-            ("cf-connecting-ip".into(), self.address.borrow().clone()),
-            ("user-agent".into(), "okhttp/5".into()),
-        ];
-        all.extend(
-            headers
-                .iter()
-                .map(|(name, value)| ((*name).into(), (*value).into())),
-        );
+        self.send_to(self.db.clone(), method, path, headers, body)
+    }
+
+    /// With another way to reach the database.
+    pub fn send_to<D: Database + 'static>(
+        &self,
+        db: D,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Response {
+        block_on(self.answer(db, method, path, headers, body))
+    }
+
+    /// For what happens in the middle of another request.
+    pub async fn answer<D: Database + 'static>(
+        &self,
+        db: D,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Response {
         let path = if path.starts_with('/') {
             path.to_owned()
         } else {
             format!("/api/auth/{path}")
         };
-        let (path, query) = path.split_once('?').unwrap_or((&path, ""));
-        let request = Request {
-            method: method.into(),
-            origin: "https://nuvora.test".into(),
-            path: path.into(),
-            query: query.into(),
-            headers: all,
-            body: body.into(),
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("https://nuvora.test{path}"))
+            .header("cf-connecting-ip", self.address.borrow().as_str())
+            .header("user-agent", self.agent.borrow().as_str());
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let context = Context {
+            db,
+            deriver: Rc::new(Here),
+            limiter: self.counter.clone(),
+            secret: "secreto".into(),
+            web: self.web.borrow().clone(),
+            now: self.now.get(),
         };
-        block_on(handle(
-            &request,
-            &Context {
-                db: &self.db,
-                deriver: &nuvora_api::Here,
-                secret: "secreto",
-                now: self.now.get(),
-            },
-        ))
+        let request = request.body(Body::from(body.to_owned())).unwrap();
+        let answer = router(context).oneshot(request).await.unwrap();
+        let (parts, body) = answer.into_parts();
+        let headers = parts.headers.iter();
+        Response {
+            status: parts.status.as_u16(),
+            headers: headers
+                .map(|(name, value)| (name.to_string(), value.to_str().unwrap().into()))
+                .collect(),
+            body: String::from_utf8(to_bytes(body, usize::MAX).await.unwrap().into()).unwrap(),
+        }
     }
 
     pub fn post(&self, path: &str, body: Json) -> Response {
@@ -151,7 +224,10 @@ impl Server {
     }
 
     pub fn sign_up(&self, name: &str) -> Response {
-        self.post("sign-up/email", json!({ "name": name, "username": name, "email": format!("{name}@nuvora.invalid"), "password": PASSWORD }))
+        self.post(
+            "sign-up/email",
+            json!({ "name": name, "username": name, "password": PASSWORD }),
+        )
     }
 
     pub fn sign_in(&self, name: &str, password: &str) -> Response {
@@ -179,7 +255,7 @@ pub fn header<'a>(answer: &'a Response, name: &str) -> Option<&'a str> {
     answer
         .headers
         .iter()
-        .find(|(key, _)| *key == name)
+        .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_str())
 }
 

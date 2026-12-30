@@ -3,11 +3,21 @@ main = "build/index.js"
 compatibility_date = "2026-12-01"
 send_metrics = false
 
+[vars]
+# The addresses of the web when it is not in the one of this server, such as "https://app.nuvora.co",
+# separated by spaces. Nobody else can use a session from a page.
+WEB_ORIGINS = ""
+
 [build]
 command = "worker-build --release"
 
 [observability]
 enabled = true
+
+# Each one would have the whole address, with what the person searches. The errors are still there.
+[observability.logs]
+enabled = true
+invocation_logs = false
 
 [[durable_objects.bindings]]
 name = "PASSWORDS"
@@ -17,10 +27,22 @@ class_name = "Passwords"
 tag = "v1"
 new_sqlite_classes = ["Passwords"]
 
-# To try it in Cloudflare with a database without real people: tools/prueba.mjs
+# Requests in a minute of each session, or of each address without one.
+[[ratelimits]]
+name = "REQUESTS"
+namespace_id = "3001"
+simple = { limit = 300, period = 60 }
+
+# To try it in Cloudflare with a database without real people
 [env.prueba]
 name = "nuvora-api-prueba"
+vars = { WEB_ORIGINS = "" }
 
 [[env.prueba.durable_objects.bindings]]
 name = "PASSWORDS"
 class_name = "Passwords"
+
+[[env.prueba.ratelimits]]
+name = "REQUESTS"
+namespace_id = "3002"
+simple = { limit = 300, period = 60 }
