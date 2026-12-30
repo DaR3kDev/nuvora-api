@@ -5,6 +5,7 @@ use super::domain::session::Session;
 use super::domain::{AuthError, devices::describe};
 use super::infrastructure as store;
 use crate::infrastructure::database::Database;
+use crate::infrastructure::security::cipher::Field;
 use crate::infrastructure::security::password;
 use crate::modules::Done;
 use crate::modules::users::application::{confirm, finish};
@@ -12,6 +13,7 @@ use crate::modules::users::domain::{
     User, UserError, check_both_lengths, check_length, check_new_password, check_new_username,
     check_not_common, check_username, fold, is_name,
 };
+use crate::modules::users::infrastructure::{plain_name, seal_name};
 use crate::shared::Failure;
 use crate::shared::utils::random;
 
@@ -22,21 +24,22 @@ pub async fn sign_in_with_username<D: Database>(
 ) -> Done<(Session, User)> {
     let (db, now) = (door.db, door.now);
     let name = fold(username);
-    let (key, user_key) = (door.client.key(), user_key(&name));
+    let key = door.cipher.hide(&door.client.key());
+    let user_key = door.cipher.hide(&user_key(&name));
     let answers = db
         .run(vec![
             store::forget_attempts(now),
             store::count_attempt(&key, &PASSWORD, now),
             // A user who does not exist is counted too, or the answer would tell who does.
             store::count_attempt_from(&key, &PASSWORD, &user_key, &USER, now),
-            store::select_known(&name, door.client.address.as_ref(), now),
+            store::select_addresses(&name, now),
             store::select_user(&name),
         ])
         .await?;
     PASSWORD.check(store::read_attempts(&answers[1])?, now)?;
     let by_user = USER.check(store::read_attempts(&answers[2])?, now);
     // Whoever is already inside from there can go on: nobody far away can leave them out.
-    if by_user.is_err() && answers[3].is_empty() {
+    if by_user.is_err() && !store::is_known(&answers[3], &door.client, door.cipher) {
         return Err(AuthError::UserLocked.into());
     }
     if username.is_empty() || typed.is_empty() {
@@ -45,7 +48,9 @@ pub async fn sign_in_with_username<D: Database>(
     check_username(username).map_err(AuthError::ImpossibleUsername)?;
     check_length(typed)?;
 
-    let found = answers[4].first().map(store::read_user).transpose()?;
+    let found = answers[4].first();
+    let found = found.map(|row| store::read_user(row, door.cipher));
+    let found = found.transpose()?;
     let hash = found.as_ref().and_then(|(_, hash)| *hash);
     let is_right = password::is_right_for(door.deriver, hash, typed).await?;
     let Some((user, Some(hash))) = found.filter(|_| is_right) else {
@@ -55,9 +60,9 @@ pub async fn sign_in_with_username<D: Database>(
     // Whoever got in was right: the next mistakes start again from zero.
     let answers = db
         .run(vec![
-            store::insert_confirmed(&session, hash),
+            store::insert_confirmed(&session, hash, door.cipher)?,
             store::forget_attempts_of(&user_key),
-            store::forget_ended(&user.id, now),
+            store::forget_ended(now),
         ])
         .await?;
     // The owner changed the password while this one was being checked.
@@ -79,7 +84,7 @@ pub async fn sign_up<D: Database>(door: &Door<'_, D>, input: NewUser) -> Done<(S
     let answers = db
         .run(vec![
             store::forget_attempts(now),
-            store::count_attempt(&door.client.key(), &SIGN_UP, now),
+            store::count_attempt(&door.cipher.hide(&door.client.key()), &SIGN_UP, now),
             store::select_taken(&username),
         ])
         .await?;
@@ -105,8 +110,8 @@ pub async fn sign_up<D: Database>(door: &Door<'_, D>, input: NewUser) -> Done<(S
     };
     let session = Session::new(&door.client, &user.id, now)?;
     let hash = password::hash(door.deriver, &input.password).await?;
-    let mut statements = store::insert_user(&user, &hash)?;
-    statements.push(store::insert(&session));
+    let mut statements = store::insert_user(&user, &hash, door.cipher)?;
+    statements.push(store::insert(&session, door.cipher)?);
     // Two people asking for the same name at once: only one gets it.
     db.run(statements).await.map_err(|error| {
         if error.repeats("auth_users.username") {
@@ -125,12 +130,19 @@ pub async fn session<D: Database>(
     token: &str,
 ) -> Done<Option<(Session, User, bool)>> {
     let answers = door.db.run(vec![store::select(token, door.now)]).await?;
-    let Some((mut session, user)) = store::read(&answers[0], token)? else {
+    let Some((mut session, user)) = store::read(&answers[0], token, door.cipher)? else {
         return Ok(None);
     };
     let is_renewed = session.renew(door.now);
+    let mut writes = vec![];
     if is_renewed {
-        door.db.run(vec![store::renew(&session)]).await?;
+        writes.push(store::renew(&session, door.cipher)?);
+    }
+    if let Some(name) = plain_name(&answers[0][0])? {
+        writes.push(seal_name(&user.id, name, door.cipher)?);
+    }
+    if !writes.is_empty() {
+        door.db.run(writes).await?;
     }
     Ok(Some((session, user, is_renewed)))
 }
@@ -171,7 +183,7 @@ pub async fn recover<D: Database>(
     let answers = db
         .run(vec![
             store::forget_attempts(now),
-            store::count_attempt(&door.client.key(), &PASSWORD, now),
+            store::count_attempt(&door.cipher.hide(&door.client.key()), &PASSWORD, now),
             store::select_by_code(&fold(name), &used),
         ])
         .await?;
@@ -182,7 +194,13 @@ pub async fn recover<D: Database>(
     let session = Session::new(&door.client, user.text(0)?, now)?;
     let password = password::hash(door.deriver, new).await?;
     let answers = db
-        .run(store::recover(&session, &used, &hash_of(&next), &password))
+        .run(store::recover(
+            &session,
+            &used,
+            &hash_of(&next),
+            &password,
+            door.cipher,
+        )?)
         .await?;
     if answers[0].is_empty() {
         return Err(AuthError::WrongRecoveryCode.into());
@@ -205,7 +223,9 @@ pub struct Device {
 
 pub async fn devices<D: Database>(door: &Door<'_, D>, token: &str) -> Done<Vec<Device>> {
     let query = store::select_devices(token, door.now);
-    let answers = door.db.run(vec![query]).await?;
+    let mut answers = door.db.run(vec![query]).await?;
+    door.cipher
+        .open_rows(&mut answers[0], &[(1, Field::SessionAgent)])?;
     // The one that asks is always there.
     if answers[0].is_empty() {
         return Err(Failure::SIGNED_OUT);

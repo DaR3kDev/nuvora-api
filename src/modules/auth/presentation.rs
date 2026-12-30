@@ -38,6 +38,7 @@ pub fn door<'a, D>(request: &Request, context: &'a Context<D>) -> Door<'a, D> {
     Door {
         db: &context.db,
         deriver: &*context.deriver,
+        cipher: &context.cipher,
         client: Client {
             address: request.address(),
             agent: request.header("user-agent").unwrap_or_default().into(),

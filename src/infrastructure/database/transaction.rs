@@ -6,6 +6,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, QueryTrait, Se
 use super::entities::sessions::{Column, Entity};
 use super::query::{Written, ask, build, subquery};
 use super::{Database, Row, Statement};
+use crate::infrastructure::security::cipher::Cipher;
 use crate::shared::Failure;
 
 /// The session of a request, before knowing whether it is still open.
@@ -70,12 +71,13 @@ fn check_open(mut answers: Vec<Vec<Row>>) -> Result<Vec<Vec<Row>>, Failure> {
 /// How the use cases reach the database, without knowing how the request came.
 pub struct Records<'a, D> {
     pub who: Who,
+    pub cipher: &'a Cipher,
     db: &'a D,
 }
 
 impl<'a, D: Database> Records<'a, D> {
-    pub fn new(who: Who, db: &'a D) -> Self {
-        Self { who, db }
+    pub fn new(who: Who, db: &'a D, cipher: &'a Cipher) -> Self {
+        Self { who, cipher, db }
     }
 
     /// Everything in one trip: all of it or nothing. What it writes has to depend on `owner`,

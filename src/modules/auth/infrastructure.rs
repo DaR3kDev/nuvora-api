@@ -5,17 +5,19 @@ use sea_orm::{
 };
 use serde_json::json;
 
+use super::domain::Client;
 use super::domain::attempts::{Attempts, LONGEST, Limit};
 use super::domain::session::Session;
 use crate::infrastructure::database::entities::sessions::{Column, Entity, Relation};
 use crate::infrastructure::database::entities::{
-    accounts, categories, credentials, rate_limits, recovery_codes, transactions, users,
+    categories, credentials, rate_limits, recovery_codes, users,
 };
 use crate::infrastructure::database::query::{
     Written, ask, build, case, exists, insert as insert_row, insert_from, item, list, same,
     subquery,
 };
 use crate::infrastructure::database::{Error, Row, Statement};
+use crate::infrastructure::security::cipher::{Cipher, Field};
 use crate::modules::Done;
 use crate::modules::users::domain::User;
 use crate::modules::users::infrastructure::{COLUMNS, read as read_columns};
@@ -94,25 +96,34 @@ pub fn forget_attempts_of(key: &str) -> Statement {
     ask(rate_limits::Entity::delete_many().filter(rate_limits::Column::Key.eq(key)))
 }
 
-fn row_of(session: &Session) -> Written<Column, 8> {
-    [
+fn row_of(session: &Session, cipher: &Cipher) -> Done<Written<Column, 8>> {
+    let [address, agent] = sealed(session, cipher)?;
+    Ok([
         (Column::Id, (&session.id).into()),
         (Column::Token, (&session.token).into()),
         (Column::UserId, (&session.user_id).into()),
         (Column::ExpiresAt, session.expires_at.into()),
-        (Column::IpAddress, (&session.address).into()),
-        (Column::UserAgent, (&session.user_agent).into()),
+        (Column::IpAddress, address.into()),
+        (Column::UserAgent, agent.into()),
         (Column::CreatedAt, session.created_at.into()),
         (Column::UpdatedAt, session.updated_at.into()),
-    ]
+    ])
 }
 
-pub fn insert(session: &Session) -> Statement {
-    build(&insert_row(row_of(session)))
+/// Its address and its device.
+fn sealed(session: &Session, cipher: &Cipher) -> Done<[String; 2]> {
+    Ok([
+        cipher.seal(Field::SessionAddress, &session.address)?,
+        cipher.seal(Field::SessionAgent, &session.user_agent)?,
+    ])
+}
+
+pub fn insert(session: &Session, cipher: &Cipher) -> Done<Statement> {
+    Ok(build(&insert_row(row_of(session, cipher)?)))
 }
 
 /// Gives its id, or nothing if the password of the user is no longer that one.
-pub fn insert_confirmed(session: &Session, hash: &str) -> Statement {
+pub fn insert_confirmed(session: &Session, hash: &str, cipher: &Cipher) -> Done<Statement> {
     use credentials::Column as Credential;
     let source = credentials::Entity::find()
         .select_only()
@@ -120,14 +131,14 @@ pub fn insert_confirmed(session: &Session, hash: &str) -> Statement {
         .filter(Credential::ProviderId.eq("credential"))
         .filter(Credential::Password.eq(hash))
         .into_query();
-    build(insert_from(row_of(session), source).returning_col(Column::Id))
+    let row = row_of(session, cipher)?;
+    Ok(build(insert_from(row, source).returning_col(Column::Id)))
 }
 
-/// The ones of a user that ended by themselves. They keep an address and a device for nothing.
-pub fn forget_ended(user_id: &str, now: i64) -> Statement {
-    ask(Entity::delete_many()
-        .filter(Column::UserId.eq(user_id))
-        .filter(Column::ExpiresAt.lte(now)))
+/// The ones of everybody that ended by themselves: who does not come back would leave an address
+/// and a device here forever.
+pub fn forget_ended(now: i64) -> Statement {
+    ask(Entity::delete_many().filter(Column::ExpiresAt.lte(now)))
 }
 
 fn open(token: &str, now: i64) -> Select<Entity> {
@@ -159,30 +170,40 @@ pub fn select(token: &str, now: i64) -> Statement {
 }
 
 /// What `select` found.
-pub fn read(rows: &[Row], token: &str) -> Result<Option<(Session, User)>, Error> {
+pub fn read(rows: &[Row], token: &str, cipher: &Cipher) -> Done<Option<(Session, User)>> {
     let Some(row) = rows.first() else {
         return Ok(None);
     };
-    let user = read_columns(row)?;
+    let user = read_columns(row, cipher)?;
     let at = COLUMNS.len();
     let session = Session {
         id: row.text(at)?.into(),
         token: token.into(),
         user_id: user.id.clone(),
         expires_at: row.integer(at + 1)?,
-        address: row.maybe_text(at + 2)?.unwrap_or_default().into(),
-        user_agent: row.maybe_text(at + 3)?.unwrap_or_default().into(),
+        address: cipher.open(
+            Field::SessionAddress,
+            row.maybe_text(at + 2)?.unwrap_or_default(),
+        )?,
+        user_agent: cipher.open(
+            Field::SessionAgent,
+            row.maybe_text(at + 3)?.unwrap_or_default(),
+        )?,
         created_at: row.integer(at + 4)?,
         updated_at: row.integer(at + 5)?,
     };
     Ok(Some((session, user)))
 }
 
-pub fn renew(session: &Session) -> Statement {
-    ask(Entity::update_many()
+/// The ones from before are encrypted here: each one is renewed or ends in a few days.
+pub fn renew(session: &Session, cipher: &Cipher) -> Done<Statement> {
+    let [address, agent] = sealed(session, cipher)?;
+    Ok(ask(Entity::update_many()
+        .col_expr(Column::IpAddress, address.into())
+        .col_expr(Column::UserAgent, agent.into())
         .col_expr(Column::ExpiresAt, session.expires_at.into())
         .col_expr(Column::UpdatedAt, session.updated_at.into())
-        .filter(Column::Id.eq(&session.id)))
+        .filter(Column::Id.eq(&session.id))))
 }
 
 pub fn delete(token: &str) -> Statement {
@@ -210,20 +231,31 @@ pub fn select_user(username: &str) -> Statement {
 }
 
 /// What `select_user` found.
-pub fn read_user(row: &Row) -> Result<(User, Option<&str>), Error> {
-    Ok((read_columns(row)?, row.maybe_text(COLUMNS.len())?))
+pub fn read_user<'a>(row: &'a Row, cipher: &Cipher) -> Done<(User, Option<&'a str>)> {
+    Ok((read_columns(row, cipher)?, row.maybe_text(COLUMNS.len())?))
 }
 
-/// Whether they are already inside from that address.
-pub fn select_known(username: &str, address: Option<&String>, now: i64) -> Statement {
+/// From where they are already inside.
+pub fn select_addresses(username: &str, now: i64) -> Statement {
     ask(Entity::find()
         .select_only()
-        .expr(Expr::val(1))
+        .column(Column::IpAddress)
         .join(JoinType::InnerJoin, Relation::User.def())
         .filter(users::Column::Username.eq(username))
-        .filter(Column::IpAddress.into_expr().eq(address.cloned()))
-        .filter(Column::ExpiresAt.gt(now))
-        .limit(1))
+        .filter(Column::ExpiresAt.gt(now)))
+}
+
+/// Whether the one that asks is one of `select_addresses`.
+pub fn is_known(rows: &[Row], client: &Client, cipher: &Cipher) -> bool {
+    let Some(address) = &client.address else {
+        return false;
+    };
+    rows.iter().any(|row| {
+        row.text(0).is_ok_and(|saved| {
+            let saved = cipher.open(Field::SessionAddress, saved);
+            saved.is_ok_and(|saved| saved == *address)
+        })
+    })
 }
 
 /// Whoever already has that username.
@@ -235,10 +267,11 @@ pub fn select_taken(username: &str) -> Statement {
 }
 
 /// `hash` is the one of their password.
-pub fn insert_user(user: &User, hash: &str) -> Done<Vec<Statement>> {
+pub fn insert_user(user: &User, hash: &str, cipher: &Cipher) -> Done<Vec<Statement>> {
+    let name = cipher.seal(Field::UserName, &user.name)?;
     let who = [
         (users::Column::Id, (&user.id).into()),
-        (users::Column::Name, (&user.name).into()),
+        (users::Column::Name, name.into()),
         (users::Column::Username, user.username.clone().into()),
         (users::Column::MonthStart, 1.into()),
         (users::Column::CreatedAt, user.created_at.into()),
@@ -254,7 +287,7 @@ pub fn insert_user(user: &User, hash: &str) -> Done<Vec<Statement>> {
         (credentials::Column::UpdatedAt, user.created_at.into()),
     ];
     let mut statements = vec![build(&insert_row(who)), build(&insert_row(password))];
-    statements.extend(first_records(&user.id)?);
+    statements.push(starting_categories(&user.id)?);
     Ok(statements)
 }
 
@@ -270,17 +303,12 @@ const CATEGORIES: [(&str, &str, &str); 9] = [
     ("Otros gastos", "expense", "other"),
 ];
 
-/// Records saved before sign-in existed have no owner: the first user to register keeps them. The
-/// others get the starting categories.
-fn first_records(user_id: &str) -> Done<Vec<Statement>> {
+/// What a new user finds. Records without owner stay without one: they may be of somebody else.
+fn starting_categories(user_id: &str) -> Done<Statement> {
     let categories = CATEGORIES
         .map(|(name, kind, icon)| random::uuid().map(|id| json!([id, name, kind, icon])))
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
-    let has_some = categories::Entity::find()
-        .select_only()
-        .column(categories::Column::Id)
-        .filter(categories::Column::UserId.eq(user_id));
     let starting = [
         (categories::Column::Id, item("$[0]")),
         (categories::Column::Name, item("$[1]")),
@@ -288,21 +316,8 @@ fn first_records(user_id: &str) -> Done<Vec<Statement>> {
         (categories::Column::Icon, item("$[3]")),
         (categories::Column::UserId, user_id.into()),
     ];
-    let source = list(json!(categories).to_string())
-        .and_where(exists(has_some).not())
-        .take();
-    Ok(vec![
-        ask(accounts::Entity::update_many()
-            .col_expr(accounts::Column::UserId, user_id.into())
-            .filter(accounts::Column::UserId.is_null())),
-        ask(transactions::Entity::update_many()
-            .col_expr(transactions::Column::UserId, user_id.into())
-            .filter(transactions::Column::UserId.is_null())),
-        ask(categories::Entity::update_many()
-            .col_expr(categories::Column::UserId, user_id.into())
-            .filter(categories::Column::UserId.is_null())),
-        build(&insert_from(starting, source)),
-    ])
+    let source = list(json!(categories).to_string());
+    Ok(build(&insert_from(starting, source)))
 }
 
 /// A new code, which replaces the previous one.
@@ -335,7 +350,13 @@ pub fn select_by_code(username: &str, hash: &str) -> Statement {
 
 /// Changes the password with a code, replaces the code and leaves only one session. The first one
 /// gives nothing if the code had been used, and then the rest changes nothing.
-pub fn recover(session: &Session, used: &str, next: &str, password: &str) -> Vec<Statement> {
+pub fn recover(
+    session: &Session,
+    used: &str,
+    next: &str,
+    password: &str,
+    cipher: &Cipher,
+) -> Done<Vec<Statement>> {
     use credentials::Column as Credential;
     use recovery_codes::Column as Code;
     let (user_id, now) = (&session.user_id, session.created_at);
@@ -348,7 +369,7 @@ pub fn recover(session: &Session, used: &str, next: &str, password: &str) -> Vec
                 .filter(Code::Hash.eq(next)),
         )
     };
-    vec![
+    Ok(vec![
         // Replacing it is what uses it up: of two at once, only one finds it. The other one does
         // not find its next code below, so it changes nothing.
         build(
@@ -366,12 +387,12 @@ pub fn recover(session: &Session, used: &str, next: &str, password: &str) -> Vec
             .filter(Credential::UserId.eq(user_id))
             .filter(Credential::ProviderId.eq("credential"))
             .filter(was_replaced())),
-        insert(session),
+        insert(session, cipher)?,
         // All but the new one or, if the code had been used, only the new one.
         ask(Entity::delete_many()
             .filter(Column::UserId.eq(user_id))
             .filter(Column::Id.eq(&session.id).ne(was_replaced()))),
-    ]
+    ])
 }
 
 /// Where the user of a session is signed in. The one that asks goes first.

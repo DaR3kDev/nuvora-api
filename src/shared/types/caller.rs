@@ -36,7 +36,7 @@ impl<'a, D: Database> Caller<'a, D> {
             now: context.now,
         };
         Ok(Self {
-            records: Records::new(who, &context.db),
+            records: Records::new(who, &context.db, &context.cipher),
             request,
         })
     }

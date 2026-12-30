@@ -17,21 +17,22 @@ pub struct Confirmed {
 /// Who has a session, once their password was right. Its attempts are counted like the ones to sign
 /// in: whoever finds a phone open could guess here.
 pub async fn confirm<D: Database>(door: &Door<'_, D>, token: &str, typed: &str) -> Done<Confirmed> {
-    let (key, now) = (door.client.key(), door.now);
+    let (key, now) = (door.cipher.hide(&door.client.key()), door.now);
+    let session_key = door.cipher.hide(&user_key(token));
     let answers = door
         .db
         .run(vec![
             sessions::forget_attempts(now),
             sessions::count_attempt(&key, &PASSWORD, now),
             // Whoever copied a session could guess from many addresses.
-            sessions::count_attempt_from(&key, &PASSWORD, &user_key(token), &USER, now),
+            sessions::count_attempt_from(&key, &PASSWORD, &session_key, &USER, now),
             sessions::select(token, now),
             store::select_password(token),
         ])
         .await?;
     PASSWORD.check(sessions::read_attempts(&answers[1])?, now)?;
     USER.check(sessions::read_attempts(&answers[2])?, now)?;
-    let (_, user) = sessions::read(&answers[3], token)?.ok_or(UserError::SignedOut)?;
+    let (_, user) = sessions::read(&answers[3], token, door.cipher)?.ok_or(UserError::SignedOut)?;
     check_length(typed)?;
     let hash = answers[4].first().ok_or(UserError::NoPassword)?;
     let hash = hash.text(0)?.to_owned();
@@ -76,7 +77,7 @@ pub async fn update<D: Database>(door: &Door<'_, D>, token: &str, changes: &Chan
         token: token.into(),
         now: door.now,
     };
-    let update = store::update(&who, changes);
+    let update = store::update(&who, changes, door.cipher)?;
     let changed = door.db.run(vec![update]).await.map_err(|error| {
         if error.repeats("auth_users.username") {
             UserError::UsernameTaken.into()
@@ -111,7 +112,7 @@ pub async fn change_password<D: Database>(
     if closes_others {
         let new = Session::new(&door.client, &user.id, door.now)?;
         statements.push(sessions::delete_all(&user.id));
-        statements.push(sessions::insert(&new));
+        statements.push(sessions::insert(&new, door.cipher)?);
         session = Some(new);
     }
     finish(door, token, &confirmed, statements).await?;

@@ -12,7 +12,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use futures_executor::block_on;
 use nuvora_api::database::{Database, Error, Row, Statement, Value};
-use nuvora_api::{Context, Here, Limiter, router};
+use nuvora_api::{Cipher, Context, Here, Limiter, router};
 use rusqlite::{Connection, types::Value as Sql};
 use serde_json::{Value as Json, json};
 use tower::ServiceExt;
@@ -112,9 +112,10 @@ pub fn fail(error: rusqlite::Error) -> Error {
     Error::Refused(error.to_string())
 }
 
-pub const MIGRATIONS: [&str; 2] = [
+pub const MIGRATIONS: [&str; 3] = [
     include_str!("../../migrations/0001_initial_schema.sql"),
     include_str!("../../migrations/0002_without_email.sql"),
+    include_str!("../../migrations/0003_less_personal_data.sql"),
 ];
 
 /// A server and whoever talks to it.
@@ -193,6 +194,7 @@ impl Server {
         let context = Context {
             db,
             deriver: Rc::new(Here),
+            cipher: Cipher::new("datos").unwrap(),
             limiter: self.counter.clone(),
             secret: "secreto".into(),
             web: self.web.borrow().clone(),

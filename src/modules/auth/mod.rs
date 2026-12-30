@@ -8,6 +8,7 @@ pub mod presentation;
 #[allow(dead_code)] // They only describe.
 pub mod schemas;
 
+use crate::infrastructure::security::cipher::Cipher;
 use crate::infrastructure::security::password::Deriver;
 use domain::Client;
 
@@ -15,6 +16,7 @@ use domain::Client;
 pub struct Door<'a, D> {
     pub db: &'a D,
     pub deriver: &'a dyn Deriver,
+    pub cipher: &'a Cipher,
     pub client: Client,
     pub now: i64,
 }

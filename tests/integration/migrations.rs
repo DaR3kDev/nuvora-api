@@ -44,6 +44,30 @@ fn removing_the_email_keeps_everything_else() {
 }
 
 #[test]
+fn nothing_of_the_old_codes_stays() {
+    let db = with_people(&["'ana'"]);
+    db.execute_batch(
+        "INSERT INTO auth_verifications (id, identifier, value, expires_at, created_at, updated_at)
+           VALUES ('1', 'ana@casa.co', 'x', 0, 0, 0)",
+    )
+    .unwrap();
+    for migration in &MIGRATIONS[1..] {
+        db.execute_batch(migration).unwrap();
+    }
+    assert_eq!(count(&db, "SELECT count(*) FROM auth_verifications"), 0);
+    assert_eq!(count(&db, "SELECT count(*) FROM auth_users"), 1);
+    // Forgetting the sessions that ended does not read all of them.
+    let plan: String = db
+        .query_row(
+            "EXPLAIN QUERY PLAN DELETE FROM auth_sessions WHERE expires_at <= 1",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("auth_sessions_expires"), "{plan}");
+}
+
+#[test]
 fn the_email_stays_while_somebody_has_no_username() {
     let db = with_people(&["'ana'", "NULL"]);
     assert!(db.execute_batch(MIGRATIONS[1]).is_err());

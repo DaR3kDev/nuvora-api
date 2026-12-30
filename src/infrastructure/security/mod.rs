@@ -1,5 +1,6 @@
-//! Sessions, passwords and limits, without knowing who asks or for what.
+//! Sessions, passwords, encryption and limits, without knowing who asks or for what.
 
+pub mod cipher;
 pub mod cookie;
 pub mod limiter;
 pub mod password;
